@@ -75,6 +75,11 @@ export const editBoardComment = method("comment.edit");
 export const deleteBoardComment = method("comment.delete");
 export const setBoardCommentResolved = method("comment.resolve");
 export const reactToBoardComment = method("comment.react");
+export const createImageUpload = method<
+  "image.upload",
+  | { publicUrl: string; uploadUrl: string; fields: Record<string, string> }
+  | undefined
+>("image.upload");
 
 // A live update isn't a call: nothing answers it. Shaped like one so
 // useWhiteboardLive reads as it did.

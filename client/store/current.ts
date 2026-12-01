@@ -25,6 +25,8 @@ export interface WelcomeExtras {
   jrUrl?: string;
   // Whether the server has somewhere to put images
   imagesEnabled?: boolean;
+  // Whether comments can have images too
+  commentImagesEnabled?: boolean;
   // The feature flags that are on
   flags?: string[];
 }

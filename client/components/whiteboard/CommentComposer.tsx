@@ -1,16 +1,19 @@
+import {
+  cleanEditorMessage,
+  emptyEditorContent,
+  hasLoadingImage,
+  hasSendableContent,
+} from "client/chatEditorContent";
 import { commentWriteBusy } from "client/commentWrites";
-import { Users, useTracker, WhiteboardPresence } from "client/store";
-import { MAX_COMMENT_LENGTH } from "lib/whiteboard/limits";
-import React, {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import type { FancyEditorHandle } from "client/components/FancyEditor";
+import FancyEditor from "client/components/FancyEditor";
+import useEditorImageUpload from "client/hooks/useEditorImageUpload";
+import useMentionableUsers from "client/hooks/useMentionableUsers";
+import { Puzzles, useTracker } from "client/store";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Button from "react-bootstrap/Button";
 import { useTranslation } from "react-i18next";
+import type { Descendant } from "slate";
 import styled, { css } from "styled-components";
 
 const Row = styled.div`
@@ -19,24 +22,19 @@ const Row = styled.div`
   gap: 6px;
 `;
 
-const EditorBox = styled.div`
-  position: relative;
+// On a phone the text is 16px, below which iOS zooms in on focus. The box
+// pads the editor, so its placeholder sits at the editor's top.
+const EditorBox = styled.div<{ $compact: boolean }>`
+  --fancy-editor-placeholder-top: 0;
+
   flex: 1 1 auto;
   min-width: 0;
-`;
-
-// On a phone the text is 16px, below which iOS zooms in on focus.
-const TextArea = styled.textarea<{ $compact: boolean }>`
-  display: block;
-  width: 100%;
   max-height: 160px;
+  overflow-y: auto;
   padding: 4px 6px;
   border-radius: 4px;
   border: 1px solid ${({ theme }) => theme.colors.border};
   background: ${({ theme }) => theme.colors.fancyEditorBackground};
-  color: inherit;
-  font: inherit;
-  resize: none;
   ${({ $compact }) =>
     $compact &&
     css`
@@ -52,43 +50,19 @@ const SendButton = styled(Button)<{ $compact: boolean }>`
     `}
 `;
 
-const Suggestions = styled.ul`
-  position: absolute;
-  left: 0;
-  bottom: 100%;
-  z-index: 2;
-  min-width: 160px;
-  max-height: 160px;
-  overflow-y: auto;
-  margin: 0 0 2px;
-  padding: 2px 0;
-  list-style: none;
-  border-radius: 4px;
-  background: ${({ theme }) => theme.colors.autocompleteBackground};
-  box-shadow: ${({ theme }) => theme.colors.autocompleteShadow};
+const ImageNote = styled.output`
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: ${({ theme }) => theme.colors.textSecondary};
 `;
 
-const Suggestion = styled.li<{ $active: boolean }>`
-  padding: 2px 8px;
-  cursor: pointer;
-  background: ${({ $active, theme }) =>
-    $active ? theme.colors.matchCandidateSelectedBackground : "transparent"};
-`;
-
-const MAX_SUGGESTIONS = 8;
-
-// The @-name being typed at the caret, if any: its start and what's typed
-function mentionAt(text: string, caret: number) {
-  const before = text.slice(0, caret);
-  const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
-  if (!match) return undefined;
-  return { start: caret - match[1]!.length - 1, typed: match[1]! };
-}
-
-// A plain text box for writing a comment or a reply, in place of Jolly
-// Roger's chat editor. Enter sends and Shift+Enter breaks the line; typing
-// @ offers the names of the people on the board. What's sent is text:
-// mentions are only the name, as the service has no mentions.
+// The chat editor, with @-mentions and !-puzzle links, for writing a comment
+// or a reply. Enter sends; the content is cleaned exactly as chat cleans it.
+// A pasted or dropped image is uploaded and put in, as chat does, when the
+// server has somewhere to put it. One comment goes at a time from a tab
+// (see commentWrites.ts), and once one couldn't reach Jolly Roger, Send
+// offers to try again.
 const CommentComposer = ({
   placeholder,
   autoFocus = false,
@@ -107,177 +81,102 @@ const CommentComposer = ({
   disabled?: boolean;
   // The last send couldn't reach Jolly Roger: Send offers to try again.
   retry?: boolean;
-  // Receives the text, and a callback for when the server refuses it, which
-  // puts the text back if nothing new has been written since.
-  onSend: (text: string, onRefused: () => void) => void;
+  // Receives the message content as the JSON string sendChatMessage takes,
+  // and a callback for when the server refuses it, which puts the text back
+  // if nothing new has been written since.
+  onSend: (content: string, onRefused: () => void) => void;
   // Whether there's anything written that could be sent.
   onHasTextChange?: (hasText: boolean) => void;
 }) => {
   const { t } = useTranslation();
-  const listId = useId();
-  const [text, setText] = useState("");
-  // The latest text, for a refusal that arrives after more typing.
-  const latest = useRef(text);
-  const changeText = useCallback((next: string) => {
-    latest.current = next;
-    setText(next);
-  }, []);
-  const textarea = useRef<HTMLTextAreaElement>(null);
-  const rowRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (autoFocus) textarea.current?.focus();
-  }, [autoFocus]);
-
-  const hasText = text.trim().length > 0;
-  // One comment write at a time from this tab
+  const users = useMentionableUsers();
+  const puzzles = useTracker(
+    () => Puzzles.find({ kind: { $ne: "whiteboard" } }).fetch(),
+    [],
+  );
   const busy = useTracker(() => commentWriteBusy.get(), []);
+  const [content, setContent] = useState<Descendant[]>(emptyEditorContent);
+  // The latest content, for a refusal that arrives after more typing.
+  const latest = useRef(content);
+  const changeContent = useCallback((next: Descendant[]) => {
+    latest.current = next;
+    setContent(next);
+  }, []);
+  // Bumped to remount the editor with restored content, which Slate only
+  // reads when it mounts.
+  const [editorKey, setEditorKey] = useState(0);
+  const refocus = useRef(false);
+  const editor = useRef<FancyEditorHandle | null>(null);
+  useEffect(() => {
+    if (autoFocus) editor.current?.focus();
+  }, [autoFocus]);
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    editor.current?.focus();
+  }, [editorKey]);
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  const { imageNote, setImageNote, uploadImageFile } =
+    useEditorImageUpload(editor);
+
+  const hasText = hasSendableContent(content);
+  const loadingImage = hasLoadingImage(content);
   useEffect(() => {
     onHasTextChange?.(hasText);
   }, [hasText, onHasTextChange]);
 
-  // Who can be @-named: everyone seen on the board, those here now first.
-  const names = useTracker(() => {
-    const here = new Set(WhiteboardPresence.find().map((p) => p.user));
-    return Users.find()
-      .fetch()
-      .map((u) => u.displayName)
-      .filter((name, i, all) => all.indexOf(name) === i)
-      .toSorted((a, b) => a.localeCompare(b))
-      .toSorted((a, b) => Number(here.has(b)) - Number(here.has(a)));
-  }, []);
-  const [caret, setCaret] = useState(0);
-  const mention = useMemo(() => mentionAt(text, caret), [text, caret]);
-  const suggestions = useMemo(() => {
-    if (!mention) return [];
-    const typed = mention.typed.toLowerCase();
-    return names
-      .filter((name) => name.toLowerCase().startsWith(typed))
-      .slice(0, MAX_SUGGESTIONS);
-  }, [mention, names]);
-  const [active, setActive] = useState(0);
-  useEffect(() => setActive(0), [suggestions]);
-
-  const trackCaret = useCallback(() => {
-    setCaret(textarea.current?.selectionStart ?? 0);
-  }, []);
-  const onChange = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      changeText(event.target.value);
-      setCaret(event.target.selectionStart);
-    },
-    [changeText],
-  );
-
-  const complete = useCallback(
-    (name: string) => {
-      if (!mention) return;
-      const next = `${text.slice(0, mention.start)}@${name} ${text.slice(caret)}`;
-      changeText(next);
-      const at = mention.start + name.length + 2;
-      requestAnimationFrame(() => {
-        textarea.current?.setSelectionRange(at, at);
-        setCaret(at);
-        textarea.current?.focus();
-      });
-    },
-    [mention, text, caret, changeText],
-  );
-
   const send = useCallback(() => {
-    if (disabled || busy || !hasText) return false;
-    const sent = text;
-    changeText("");
-    onSend(sent.trim(), () => {
-      if (latest.current.trim().length > 0) return;
-      changeText(sent);
-      if (rowRef.current?.contains(document.activeElement)) {
-        textarea.current?.focus();
-      }
+    if (
+      disabled ||
+      busy ||
+      !hasSendableContent(content) ||
+      hasLoadingImage(content)
+    ) {
+      return false;
+    }
+    setImageNote(undefined);
+    const sent = content;
+    changeContent(emptyEditorContent());
+    editor.current?.clearInput();
+    onSend(JSON.stringify(cleanEditorMessage(sent)), () => {
+      if (hasSendableContent(latest.current)) return;
+      refocus.current = !!rowRef.current?.contains(document.activeElement);
+      changeContent(sent);
+      setEditorKey((key) => key + 1);
     });
     return true;
-  }, [disabled, busy, hasText, text, onSend, changeText]);
-
-  const onKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (suggestions.length > 0) {
-        if (event.key === "ArrowDown") {
-          event.preventDefault();
-          setActive((i) => (i + 1) % suggestions.length);
-          return;
-        }
-        if (event.key === "ArrowUp") {
-          event.preventDefault();
-          setActive((i) => (i + suggestions.length - 1) % suggestions.length);
-          return;
-        }
-        if (event.key === "Tab" || event.key === "Enter") {
-          event.preventDefault();
-          complete(suggestions[active] ?? suggestions[0]!);
-          return;
-        }
-        if (event.key === "Escape") {
-          // Closes the list, not the panel
-          event.preventDefault();
-          changeText(`${text.slice(0, caret)} ${text.slice(caret)}`.trimEnd());
-          return;
-        }
-      }
-      if (event.key === "Enter" && !event.shiftKey) {
-        event.preventDefault();
-        send();
-      }
-    },
-    [suggestions, active, complete, send, changeText, text, caret],
-  );
+  }, [disabled, busy, content, onSend, changeContent, setImageNote]);
 
   return (
-    <Row ref={rowRef} className="nodrag nowheel">
-      <EditorBox>
-        {suggestions.length > 0 && (
-          <Suggestions id={listId} role="listbox">
-            {suggestions.map((name, i) => (
-              <Suggestion
-                key={name}
-                role="option"
-                aria-selected={i === active}
-                $active={i === active}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  complete(name);
-                }}
-              >
-                @{name}
-              </Suggestion>
-            ))}
-          </Suggestions>
-        )}
-        <TextArea
-          ref={textarea}
+    <>
+      <Row ref={rowRef} className="nodrag nowheel">
+        <EditorBox $compact={compact}>
+          <FancyEditor
+            key={editorKey}
+            ref={editor}
+            initialContent={content}
+            placeholder={placeholder}
+            users={users}
+            puzzles={puzzles}
+            onContentChange={changeContent}
+            uploadImageFile={uploadImageFile}
+            onSubmit={send}
+          />
+        </EditorBox>
+        <SendButton
+          size="sm"
           $compact={compact}
-          rows={2}
-          value={text}
-          maxLength={MAX_COMMENT_LENGTH}
-          placeholder={placeholder}
-          aria-label={placeholder}
-          aria-autocomplete="list"
-          aria-controls={suggestions.length > 0 ? listId : undefined}
-          onChange={onChange}
-          onKeyDown={onKeyDown}
-          onKeyUp={trackCaret}
-          onClick={trackCaret}
-        />
-      </EditorBox>
-      <SendButton
-        size="sm"
-        $compact={compact}
-        onClick={send}
-        disabled={disabled || busy || !hasText}
-      >
-        {retry
-          ? t("whiteboard.comments.tryAgain", "Try again")
-          : t("whiteboard.comments.send", "Send")}
-      </SendButton>
-    </Row>
+          onClick={send}
+          disabled={disabled || busy || !hasText || loadingImage}
+        >
+          {retry
+            ? t("whiteboard.comments.tryAgain", "Try again")
+            : t("whiteboard.comments.send", "Send")}
+        </SendButton>
+      </Row>
+      {imageNote ? <ImageNote>{imageNote}</ImageNote> : null}
+    </>
   );
 };
 
