@@ -2,6 +2,7 @@ import { describe, it } from "bun:test";
 import { assert } from "chai";
 import { commentWriteBusy, sendCommentWrite } from "client/commentWrites";
 import { ServiceError } from "lib/compat/error";
+import { JR_UNREACHABLE } from "lib/protocol";
 import { COMMENT_SEND_ATTEMPTS } from "lib/whiteboard/limits";
 
 // A tab's comment writes: one at a time, retried a few times only when Jolly
@@ -16,9 +17,7 @@ describe("comment writes", () => {
     const error = await sendCommentWrite(
       () => {
         tries += 1;
-        return Promise.reject(
-          new ServiceError(503, "Couldn't reach Jolly Roger"),
-        );
+        return Promise.reject(new ServiceError(503, JR_UNREACHABLE));
       },
       {
         wait: (ms) => {
@@ -37,6 +36,18 @@ describe("comment writes", () => {
     assert.isFalse(commentWriteBusy.peek());
   });
 
+  it("doesn't retry when the board's own socket is down", async () => {
+    let tries = 0;
+    await sendCommentWrite(
+      () => {
+        tries += 1;
+        return Promise.reject(new ServiceError(503, "Not connected"));
+      },
+      { wait: noWait },
+    ).catch(() => {});
+    assert.equal(tries, 1);
+  });
+
   it("stops at a refusal, and succeeds once it gets through", async () => {
     let tries = 0;
     await sendCommentWrite(
@@ -53,7 +64,7 @@ describe("comment writes", () => {
       () => {
         tries += 1;
         return tries < 2
-          ? Promise.reject(new ServiceError(503, "Couldn't reach Jolly Roger"))
+          ? Promise.reject(new ServiceError(503, JR_UNREACHABLE))
           : Promise.resolve("sent");
       },
       { wait: noWait },

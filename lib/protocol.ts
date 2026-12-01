@@ -11,7 +11,11 @@ import {
   WhiteboardStrokeWidths,
 } from "./models/WhiteboardNodes";
 import { WhiteboardEditPolicies } from "./models/Whiteboards";
-import { MAX_COMMENT_LENGTH, MAX_REACTION_LENGTH } from "./whiteboard/limits";
+import {
+  MAX_COMMENT_CONTENT_LENGTH,
+  MAX_COMMENT_LENGTH,
+  MAX_REACTION_LENGTH,
+} from "./whiteboard/limits";
 
 // The argument shapes of every call a client can make, one schema per call,
 // shared with the client for typing. They mirror the check() patterns the
@@ -160,13 +164,17 @@ export const Protocol = {
   // id is the client's, so a retry finds the post that landed.
   "comment.post": z.strictObject({
     id: z.string().regex(Id).optional(),
-    text: atMost(MAX_COMMENT_LENGTH),
+    // Plain text, or the composer's content (Jolly Roger's chat format, as
+    // a JSON string): one or the other
+    text: atMost(MAX_COMMENT_LENGTH).optional(),
+    content: z.string().max(MAX_COMMENT_CONTENT_LENGTH).optional(),
     parentId: z.string().optional(),
     anchor: CommentAnchorInput.optional(),
   }),
   "comment.edit": z.strictObject({
     messageId: z.string(),
-    text: atMost(MAX_COMMENT_LENGTH),
+    text: atMost(MAX_COMMENT_LENGTH).optional(),
+    content: z.string().max(MAX_COMMENT_CONTENT_LENGTH).optional(),
   }),
   // A root comment goes with its whole thread; a reply is emptied in place
   "comment.delete": z.strictObject({ messageId: z.string() }),
@@ -180,6 +188,9 @@ export const Protocol = {
     emoji: atMost(MAX_REACTION_LENGTH),
     on: z.boolean(),
   }),
+  // Where to upload an image for the board or a comment, or nothing when
+  // the server has nowhere to put images
+  "image.upload": z.strictObject({ mimeType: z.string().max(100) }),
   live: Live,
 } as const;
 
@@ -277,6 +288,8 @@ export interface Welcome {
   jrUrl?: string;
   // Whether images can be added to the board
   imagesEnabled?: boolean;
+  // Whether comments can have images (the bucket is Jolly Roger's too)
+  commentImagesEnabled?: boolean;
   // The feature flags that are on (disable.whiteboard_live and the like)
   flags?: string[];
 }
@@ -313,6 +326,10 @@ export type ServerMessage =
   | Presence
   | { t: "ping" }
   | { t: "pong" };
+
+// Why a call that needed Jolly Roger failed when it couldn't be reached (a
+// 503). A tab retries a comment write that failed this way a few times.
+export const JR_UNREACHABLE = "Couldn't reach Jolly Roger";
 
 // Close codes the server uses beyond the standard ones
 export const CLOSE_BAD_TOKEN = 4401;

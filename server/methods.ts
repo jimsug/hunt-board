@@ -11,6 +11,7 @@ import {
   react,
   setCommentResolved,
 } from "./comments";
+import { createImageUpload } from "./imageUploads";
 import {
   deleteEdges,
   deleteNodes,
@@ -76,14 +77,16 @@ const handlers: { [N in MethodName]: Handler<N> } = {
     setLayoutLocked(claims, boardId, locked),
   "comment.post": (claims, boardId, args, { token }) =>
     postComment(claims, boardId, args, token),
-  "comment.edit": (claims, boardId, { messageId, text }, { token }) =>
-    editComment(claims, boardId, messageId, text, token),
+  "comment.edit": (claims, boardId, { messageId, text, content }, { token }) =>
+    editComment(claims, boardId, messageId, { text, content }, token),
   "comment.delete": (claims, boardId, { messageId }, { token }) =>
     deleteComment(claims, boardId, messageId, token),
   "comment.resolve": (claims, boardId, { messageId, resolved }, { token }) =>
     setCommentResolved(claims, boardId, messageId, resolved, token),
   "comment.react": (claims, boardId, { messageId, emoji, on }, { token }) =>
     react(claims, boardId, messageId, emoji, on, token),
+  "image.upload": (claims, boardId, { mimeType }) =>
+    createImageUpload(claims, boardId, mimeType),
 };
 
 export const isMethodName = (name: string): name is MethodName =>

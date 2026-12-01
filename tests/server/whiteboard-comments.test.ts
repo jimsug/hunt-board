@@ -352,7 +352,9 @@ describe("whiteboard comments", () => {
     assert.ok(revised.editedAt);
     assert.deepEqual(revised.comment, { x: 1, y: 2 });
 
-    await editComment(other, boardId, answer._id, "an answer, revised");
+    await editComment(other, boardId, answer._id, {
+      text: "an answer, revised",
+    });
     assert.deepEqual((await reload(answer._id)).content.children, [
       { text: "an answer, revised" },
     ]);
@@ -423,7 +425,7 @@ describe("whiteboard comments", () => {
     await edit(longest);
     await rejects(edit(tooLong), /Match error/);
     await rejects(
-      editComment(member, boardId, root!._id, tooLong),
+      editComment(member, boardId, root!._id, { text: tooLong }),
       /longer than/,
     );
 
@@ -568,7 +570,7 @@ describe("whiteboard comments", () => {
       /Unknown comment/,
     );
     await rejects(
-      editComment(there, other, root._id, "hijack"),
+      editComment(there, other, root._id, { text: "hijack" }),
       /Unknown message/,
     );
     await rejects(

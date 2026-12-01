@@ -1,8 +1,9 @@
 import { sendCommentWrite } from "client/commentWrites";
+import Loading from "client/components/Loading";
 import { reactToBoardComment } from "client/methods";
 import { reactionEmoji } from "lib/isReaction";
 import type { BoardCommentType } from "lib/models/BoardComments";
-import React, { useCallback, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useMemo, useState } from "react";
 import Overlay from "react-bootstrap/Overlay";
 import styled from "styled-components";
 
@@ -16,7 +17,12 @@ type ReactionMessage = Pick<
   "_id" | "sender" | "content" | "parentId"
 >;
 
-const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "✅", "❎", "❗", "❓"];
+// The emoji picker loads (with its emoji data) only once someone opens it
+const ReactionPicker = React.lazy(
+  () => import("client/components/ReactionPicker"),
+);
+const PICKER_WIDTH = 300;
+const PICKER_HEIGHT = 350;
 
 const ReactionContainer = styled.div`
   display: flex;
@@ -41,26 +47,6 @@ const ReactionPill = styled.button<{ $mine: boolean }>`
 
 const Picker = styled.div`
   z-index: 1000;
-  display: flex;
-  gap: 2px;
-  padding: 4px;
-  border-radius: 8px;
-  background-color: ${({ theme }) => theme.colors.background};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
-`;
-
-const PickerButton = styled.button`
-  border: none;
-  background: none;
-  border-radius: 4px;
-  font-size: 18px;
-  line-height: 1;
-  padding: 4px;
-
-  &:hover {
-    background: ${({ theme }) => theme.colors.chatActionHoverBackground};
-  }
 `;
 
 const ReactionPillButton = ({
@@ -91,21 +77,6 @@ const ReactionPillButton = ({
       {emoji}
       {count > 1 ? ` ${count}` : ""}
     </ReactionPill>
-  );
-};
-
-const PickerChoice = ({
-  emoji,
-  onPick,
-}: {
-  emoji: string;
-  onPick: (emoji: string) => void;
-}) => {
-  const pick = useCallback(() => onPick(emoji), [onPick, emoji]);
-  return (
-    <PickerButton type="button" onClick={pick} aria-label={emoji}>
-      {emoji}
-    </PickerButton>
   );
 };
 
@@ -191,9 +162,13 @@ const CommentReactions = ({
           ...overlayProps
         }) => (
           <Picker {...overlayProps} className="nodrag nowheel nopan">
-            {QUICK_REACTIONS.map((emoji) => (
-              <PickerChoice key={emoji} emoji={emoji} onPick={pickReaction} />
-            ))}
+            <Suspense fallback={<Loading inline />}>
+              <ReactionPicker
+                width={PICKER_WIDTH}
+                height={PICKER_HEIGHT}
+                onPick={pickReaction}
+              />
+            </Suspense>
           </Picker>
         )}
       </Overlay>

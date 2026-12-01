@@ -339,14 +339,18 @@ const CommentPanel = ({
   // A refused comment or reply goes back in the composer, and a new comment
   // stays open until the server has it.
   const onSend = useCallback(
-    (text: string, onRefused: () => void) => {
+    (content: string, onRefused: () => void) => {
       if (!draft && !thread) return;
       const id =
-        unsent.current?.text === text ? unsent.current.id : Random.id();
+        unsent.current?.text === content ? unsent.current.id : Random.id();
       const sentAt = new Date();
       const args = draft
-        ? { id, text, anchor: { node: draft.node, x: draft.x, y: draft.y } }
-        : { id, text, parentId: thread!.root._id };
+        ? {
+            id,
+            content,
+            anchor: { node: draft.node, x: draft.x, y: draft.y },
+          }
+        : { id, content, parentId: thread!.root._id };
       sendCommentWrite(() => postBoardComment.callPromise(args)).then(
         () => {
           unsent.current = undefined;
@@ -355,7 +359,7 @@ const CommentPanel = ({
         },
         (error: Meteor.Error) => {
           const retry = failedUnreachable(error);
-          unsent.current = retry ? { text, id } : undefined;
+          unsent.current = retry ? { text: content, id } : undefined;
           if (mounted.current) setOfferRetry(retry);
           onError(error);
           onRefused();
@@ -402,7 +406,8 @@ const CommentPanel = ({
         return;
       }
       if (
-        event.target instanceof HTMLTextAreaElement &&
+        event.target instanceof HTMLElement &&
+        event.target.isContentEditable &&
         composerHasText.current
       ) {
         return;

@@ -26,7 +26,7 @@ Read from the environment, checked at start (a missing one stops the process nam
 - `FLAGS`: a comma-separated list of switches to turn on (`disable.whiteboard`, `disable.whiteboard_live`, `disable.whiteboard_versions`), which a `settings` document can also set at run time.
 - `JR_SERVICE_EMAIL` and `JR_SERVICE_PASSWORD`, or `JR_SERVICE_TOKEN` (a resume token from an earlier login): the Jolly Roger account the feed logs in as. With both, the token is tried first and the password once it's stale; the token a password login hands back is kept in memory for reconnects. One or the other is required unless `FEED=off`.
 - `FEED=off` runs without the feed (a deployment with no Jolly Roger behind it: the copies are whatever was written to them).
-- `S3_IMAGE_BUCKET_NAME` and `S3_IMAGE_BUCKET_REGION` for the bucket image nodes may point at.
+- `S3_IMAGE_BUCKET_NAME` and `S3_IMAGE_BUCKET_REGION`: Jolly Roger's image bucket (as its Setup page names it), which the board's images and comments' images go in. The service signs uploads with AWS credentials found the usual way (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or the instance's role), which need `s3:PutObject` on the bucket. Without a bucket the Image tool is off; with one that isn't Jolly Roger's, comments can't have images.
 - `LOG_LEVEL=debug` for the dropped-update log.
 - `TEST_MODE=1` turns on the `/test/*` endpoints the acceptance harness drives (see below). Never set it on a deployment: `/test/reset` empties the database and `/test/token` mints a token for anyone. The service refuses to start with it under `NODE_ENV=production`.
 

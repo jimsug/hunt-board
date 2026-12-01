@@ -1,6 +1,6 @@
 import type { DiscordAccountType } from "./models/DiscordAccount";
 
-// Jolly Roger's lib/discord.ts, cut down to the avatar url.
+// Jolly Roger's lib/discord.ts, cut down to the avatar url and the name.
 
 // If size is not a supported resolution, returns the next supported size up (or the max size)
 function getAvatarCdnUrl(
@@ -19,4 +19,8 @@ function getAvatarCdnUrl(
   }
 }
 
-export { getAvatarCdnUrl };
+function formatDiscordName(da?: DiscordAccountType): string | undefined {
+  return da?.username;
+}
+
+export { formatDiscordName, getAvatarCdnUrl };

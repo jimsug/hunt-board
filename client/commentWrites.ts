@@ -1,4 +1,5 @@
 import { ServiceError } from "lib/compat/error";
+import { JR_UNREACHABLE } from "lib/protocol";
 import {
   COMMENT_RETRY_BASE_MS,
   COMMENT_SEND_ATTEMPTS,
@@ -16,8 +17,13 @@ export const COULD_NOT_REACH = 503;
 // Whether a comment write from this tab is under way, for the composers
 export const commentWriteBusy = new Cell(false);
 
+const codeOf = (error: unknown) => (error as { error?: unknown } | null)?.error;
+
+// Jolly Roger couldn't be reached from the server: worth retrying, as the
+// board itself is up
 const isUnreachable = (error: unknown) =>
-  (error as { error?: unknown } | null)?.error === COULD_NOT_REACH;
+  codeOf(error) === COULD_NOT_REACH &&
+  (error as { reason?: unknown }).reason === JR_UNREACHABLE;
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
@@ -48,5 +54,7 @@ export async function sendCommentWrite<T>(
   }
 }
 
-// Whether a write failed for want of Jolly Roger, after its tries
-export const failedUnreachable = isUnreachable;
+// Whether a write failed for want of a connection, to Jolly Roger after its
+// tries or of the board's own socket: worth offering to try again
+export const failedUnreachable = (error: unknown) =>
+  codeOf(error) === COULD_NOT_REACH;

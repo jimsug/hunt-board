@@ -10,6 +10,7 @@ import nodeIsText from "lib/nodeIsText";
 import type { CommentAnchorInput } from "lib/protocol";
 import { MAX_COMMENT_LENGTH, MAX_REACTION_LENGTH } from "lib/whiteboard/limits";
 import { commentsViaJollyRoger } from "./commentBackend";
+import { parseCommentContent } from "./commentContent";
 import { callJr } from "./jrCalls";
 import { assertCoordinate, UNCOMMENTABLE_TYPES } from "./whiteboardEdits";
 import { assertMayCommentOnBoard } from "./whiteboardShared";
@@ -85,6 +86,23 @@ export async function assertValidCommentAnchor(
     return node.type === "puzzle" ? node.puzzle : undefined;
   }
   return undefined;
+}
+
+// A post's or edit's content: its text as a message, or the composer's
+// content checked (see parseCommentContent). One or the other.
+async function commentContentOf(
+  huntId: string,
+  { text, content }: { text?: string; content?: string },
+  before?: BoardCommentContentType,
+): Promise<BoardCommentContentType> {
+  if ((text === undefined) === (content === undefined)) {
+    throw new ServiceError(400, "A comment needs its text or its content");
+  }
+  if (text !== undefined) {
+    assertCommentLength(text);
+    return contentFromMessage(text);
+  }
+  return parseCommentContent(content!, huntId, before);
 }
 
 const isBlank = (content: BoardCommentContentType) =>
@@ -240,18 +258,26 @@ export async function postComment(
   {
     id,
     text,
+    content: rawContent,
     parentId,
     anchor,
   }: {
     id?: string;
-    text: string;
+    text?: string;
+    content?: string;
     parentId?: string;
     anchor?: CommentAnchorInput;
   },
   token?: string,
 ) {
-  assertCommentLength(text);
-  const content = contentFromMessage(text);
+  const { board: commentBoard } = await assertMayCommentOnBoard(
+    claims,
+    boardId,
+  );
+  const content = await commentContentOf(commentBoard.hunt, {
+    text,
+    content: rawContent,
+  });
   if (isBlank(content)) {
     throw new ServiceError(400, "A comment can't be empty");
   }
@@ -348,7 +374,7 @@ export async function editComment(
   claims: Claims,
   boardId: string,
   messageId: string,
-  text: string,
+  { text, content }: { text?: string; content?: string },
   token?: string,
 ) {
   const message = await BoardComments.findOneAsync({
@@ -367,10 +393,13 @@ export async function editComment(
   }
   // A comment or a reply in a comment thread is part of the board, so it
   // needs a board that can still be commented on, as a new reply does
-  await assertMayCommentOnBoard(claims, boardId);
+  const { board } = await assertMayCommentOnBoard(claims, boardId);
 
-  assertCommentLength(text);
-  const contentObj = contentFromMessage(text);
+  const contentObj = await commentContentOf(
+    board.hunt,
+    { text, content },
+    message.content,
+  );
   if (isBlank(contentObj)) {
     throw new ServiceError(400, "A message can't be edited to nothing");
   }

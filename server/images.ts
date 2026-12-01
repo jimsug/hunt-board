@@ -1,9 +1,18 @@
+import { S3Client } from "@aws-sdk/client-s3";
+import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
 import { ServiceError } from "lib/compat/error";
+import { Random } from "lib/compat/random";
+import { MAX_UPLOAD_BYTES } from "lib/imageUploads";
 import { Id } from "lib/typedModel/regexes";
+import { currentSettings } from "./huntData";
 
-// As much of Jolly Roger's image handling as checking a node needs: which
-// bucket images live in and whether a url is one of ours. Uploads, and the
-// policy endpoint that signs them, come with their own workstream.
+// Jolly Roger's image handling: which bucket images live in, whether a url
+// is one of ours, and the upload policy for a new one, signed here with the
+// service's own AWS credentials (from the environment, as the AWS SDK finds
+// them). The bucket is Jolly Roger's own (S3_IMAGE_BUCKET_NAME and
+// S3_IMAGE_BUCKET_REGION name the same one as its Setup page does), and keys
+// are shaped as its chat's are, so an image in a comment is one Jolly Roger
+// takes as stored.
 
 export interface ImageBucket {
   bucketName: string;
@@ -65,4 +74,61 @@ export async function assertStoredImages(huntId: string, urls: string[]) {
       throw new ServiceError(400, "That image isn't one we stored");
     }
   });
+}
+
+// The image types the client uploads as they are. It turns anything else into
+// a PNG first, so these are all the bucket needs to take. An SVG in
+// particular stays out: opened straight from its bucket address, it would run
+// any script in it.
+const UPLOADABLE_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+]);
+
+export function assertUploadableImageType(mimeType: string) {
+  if (!UPLOADABLE_IMAGE_TYPES.has(mimeType.toLowerCase())) {
+    throw new ServiceError(
+      400,
+      "Only PNG, JPEG and GIF images can be uploaded.",
+    );
+  }
+}
+
+// Whether the bucket here is the one Jolly Roger keeps chat images in, as it
+// says over the feed. Comments go to Jolly Roger, which takes only its own
+// bucket's images in them.
+export function sameBucketAsJollyRoger(bucket: ImageBucket): boolean {
+  const theirs = currentSettings().avatarUrlPrefix;
+  return theirs !== undefined && imageObjectUrl(bucket, "") === `${theirs}/`;
+}
+
+// How long the browser has to start an upload
+const UPLOAD_EXPIRES_SECONDS = 5 * 60;
+
+// An upload policy for one image under key, or undefined with no bucket
+export async function uploadParams(key: string, mimeType: string) {
+  const bucket = imageBucket();
+  if (!bucket) return undefined;
+  const s3 = new S3Client({ region: bucket.bucketRegion });
+  const { url, fields } = await createPresignedPost(s3, {
+    Bucket: bucket.bucketName,
+    Key: key,
+    Fields: { "Content-Type": mimeType },
+    Conditions: [["content-length-range", 1, MAX_UPLOAD_BYTES]],
+    Expires: UPLOAD_EXPIRES_SECONDS,
+  });
+  return { publicUrl: imageObjectUrl(bucket, key), uploadUrl: url, fields };
+}
+
+// The key a board's image goes under: the hunt, then the puzzle whose chat
+// holds the board's comments (as Jolly Roger keys its chat's images), or the
+// board itself when it has none yet, then the upload's own id
+export function imageKey(board: {
+  _id: string;
+  hunt: string;
+  puzzle?: string;
+  chatPuzzle?: string;
+}): string {
+  return `${board.hunt}/${board.puzzle ?? board.chatPuzzle ?? board._id}/${Random.id()}`;
 }
