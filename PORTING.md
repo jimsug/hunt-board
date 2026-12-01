@@ -552,7 +552,8 @@ stay in `BoardComments` as before; `commentBackend.ts` holds which.
   Roger's origin (its chat's "show on board") and shows that comment, and
   for `{ t: "follow", user }` (a face in its chat), which `WhosHere`
   follows once that person is on the board, waiting up to
-  `FOLLOW_REQUEST_WAIT_MS` for them.
+  `FOLLOW_REQUEST_WAIT_MS` for them. Once it's listening it posts
+  `{ t: "ready" }` to the page, which holds messages until then.
 - A puzzle's own board (`board.puzzle` set) leaves out the toolbar's
   feeder arrows, "Not on the board", Reset layout and the layout lock,
   since it has no cards, rounds or feeders.

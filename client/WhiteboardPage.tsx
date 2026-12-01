@@ -172,6 +172,11 @@ const WhiteboardPage = ({ session }: { session: Session }) => {
       }
     };
     window.addEventListener("message", onMessage);
+    // Tells the page it can send these now: one sent while the board was
+    // still loading would have gone unheard
+    if (window.parent !== window) {
+      window.parent.postMessage({ t: "ready" }, origin);
+    }
     return () => window.removeEventListener("message", onMessage);
   }, [jrUrl, boardFocus]);
 
