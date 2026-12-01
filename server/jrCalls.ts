@@ -1,4 +1,5 @@
 import { ServiceError } from "lib/compat/error";
+import { JR_UNREACHABLE } from "lib/protocol";
 import {
   JR_CALL_QUEUE,
   JR_CALL_TIMEOUT_MS,
@@ -15,7 +16,7 @@ import { DdpError } from "./feed/ddp";
 // few times. What Jolly Roger itself refuses comes back with its code and
 // reason, and isn't retried.
 
-export const UNREACHABLE = "Couldn't reach Jolly Roger";
+export const UNREACHABLE = JR_UNREACHABLE;
 
 let client: DdpClient | undefined;
 let inFlight = 0;

@@ -12,6 +12,9 @@ export const MAX_LABEL_LENGTH = 200;
 // modifiers: a flag or a skin tone is four UTF-16 code units, a keycap
 // three). Jolly Roger's chat capped neither.
 export const MAX_COMMENT_LENGTH = 10_000;
+// A comment's content as the composer sends it, JSON with its mentions,
+// links and images, is allowed this much more room than its text
+export const MAX_COMMENT_CONTENT_LENGTH = 4 * MAX_COMMENT_LENGTH;
 export const MAX_REACTION_LENGTH = 8;
 export const MAX_INK_POINTS = 500;
 // All the ink on a board, counted in points once each stroke is simplified

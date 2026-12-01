@@ -17,7 +17,9 @@ import {
   type ServerMessage,
 } from "lib/protocol";
 import { MAX_CLIP_LENGTH } from "lib/whiteboard/clipboard";
+import { commentsViaJollyRoger } from "./commentBackend";
 import Flags, { FlagNames } from "./flags";
+import { imageBucket, sameBucketAsJollyRoger } from "./images";
 import Logger from "./logger";
 import { callMethod } from "./methods";
 import type { Room, RoomMember } from "./rooms";
@@ -66,14 +68,22 @@ export interface WebSocketOptions {
 }
 
 // What the welcome says about the service itself, beyond the viewer and the
-// board: where Jolly Roger is, whether images can be added (uploads wait for
-// their workstream, so not yet), and which flags are on.
+// board: where Jolly Roger is, whether images can be added to the board (there's a
+// bucket) and to comments (it's Jolly Roger's bucket too, when comments live
+// there), and which flags are on.
 async function welcomeExtras(jrUrl: string | undefined) {
   const flags: string[] = [];
   for (const name of FlagNames) {
     if (await Flags.activeAsync(name)) flags.push(name);
   }
-  return { jrUrl, imagesEnabled: false, flags };
+  const bucket = imageBucket();
+  return {
+    jrUrl,
+    imagesEnabled: !!bucket,
+    commentImagesEnabled:
+      !!bucket && (!commentsViaJollyRoger() || sameBucketAsJollyRoger(bucket)),
+    flags,
+  };
 }
 
 type Socket = ServerWebSocket<SocketData>;
