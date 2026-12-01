@@ -76,6 +76,8 @@ async function main() {
     await window.__screenshot?.();
   });
   await import("./whiteboard");
+  await import("./unit");
+  await import("./whiteboardScale");
   const results: Results = {
     passes: [],
     failures: [],

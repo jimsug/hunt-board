@@ -5,6 +5,7 @@ import { db } from "lib/db";
 import { seedFixtureHunt } from "lib/fixtureHunt";
 import Puzzles from "lib/models/Puzzles";
 import Tags from "lib/models/Tags";
+import WhiteboardEdges from "lib/models/WhiteboardEdges";
 import WhiteboardNodes from "lib/models/WhiteboardNodes";
 import Whiteboards from "lib/models/Whiteboards";
 import WhiteboardVersions from "lib/models/WhiteboardVersions";
@@ -102,6 +103,8 @@ const FixtureBody = z.discriminatedUnion("op", [
     ageMs: z.number().int().nonnegative().optional(),
     remove: z.boolean().optional(),
   }),
+  // A board the size of a real hunt's, for the scale test
+  z.strictObject({ op: z.literal("huntSizedBoard") }),
   z.strictObject({
     op: z.literal("imageBucket"),
     on: z.boolean(),
@@ -109,6 +112,119 @@ const FixtureBody = z.discriminatedUnion("op", [
     bucketRegion: z.string().optional(),
   }),
 ]);
+
+// The scale test's board, as Jolly Roger's whiteboardScale seeded it: 200
+// more puzzles in 20 rounds, each with a meta, placed as the feed would
+// place them, then 300 ink strokes of 100 points over the first frames, 50
+// sticky notes and 50 lines.
+export const HUNT_SIZE = {
+  rounds: 20,
+  puzzlesPerRound: 10,
+  strokes: 300,
+  pointsPerStroke: 100,
+  stickies: 50,
+  lines: 50,
+};
+
+async function seedHuntSizedBoard(huntId: string) {
+  const board = await Whiteboards.findOneAsync({
+    hunt: huntId,
+    puzzle: { $exists: false },
+  });
+  if (!board) throw new Error("No board to fill");
+  const userId = SERVICE_USER;
+  const tag = (name: string) =>
+    Tags.insertAsync({ hunt: huntId, name, createdBy: userId });
+  const isMeta =
+    (await Tags.findOneAsync({ hunt: huntId, name: "is:meta" }))?._id ??
+    (await tag("is:meta"));
+  const puzzleIds: string[] = [];
+  const groups: string[] = [];
+  for (let r = 0; r < HUNT_SIZE.rounds; r++) {
+    const round = `scale-round-${r + 1}`;
+    const group = await tag(`group:${round}`);
+    groups.push(group);
+    const metaFor = await tag(`meta-for:${round}`);
+    for (let p = 0; p < HUNT_SIZE.puzzlesPerRound; p++) {
+      puzzleIds.push(
+        await Puzzles.insertAsync({
+          hunt: huntId,
+          title: p === 0 ? `Meta ${r + 1}` : `Puzzle ${r + 1}.${p}`,
+          tags: p === 0 ? [group, isMeta, metaFor] : [group],
+          answers: [],
+          expectedAnswerCount: 1,
+          createdBy: userId,
+        }),
+      );
+    }
+  }
+  deferSyncPuzzlesOnBoard(huntId, puzzleIds);
+  await deferredSyncsDone();
+  const firstFrame = (await WhiteboardNodes.findOneAsync(
+    { board: board._id, type: "frame", tag: { $in: groups } },
+    { sort: { "position.y": 1, "position.x": 1 } },
+  ))!.position;
+
+  // A wandering stroke, so simplifying it would keep most of it
+  const stroke = (s: number) => {
+    let x = 0;
+    let y = 0;
+    return Array.from(
+      { length: HUNT_SIZE.pointsPerStroke },
+      (_, i): [number, number, number] => {
+        x += 4 + ((s + i) % 3);
+        y += ((s * 7 + i * 13) % 9) - 4;
+        return [x, y + 40, 0.5];
+      },
+    );
+  };
+  await WhiteboardNodes.insertManyAsync(
+    Array.from({ length: HUNT_SIZE.strokes }, (_, s) => ({
+      hunt: huntId,
+      board: board._id,
+      type: "ink" as const,
+      // Over the first rounds' frames, where the test opens the board
+      position: {
+        x: firstFrame.x + (s % 20) * 60,
+        y: firstFrame.y + Math.floor(s / 20) * 40,
+      },
+      width: 600,
+      height: 120,
+      strokeWidth: "medium" as const,
+      color: "black" as const,
+      stroke: Random.id(),
+      points: stroke(s),
+      createdBy: userId,
+    })),
+  );
+  const stickies = Array.from({ length: HUNT_SIZE.stickies }, () =>
+    Random.id(),
+  );
+  await WhiteboardNodes.insertManyAsync(
+    stickies.map((_id, i) => ({
+      _id,
+      hunt: huntId,
+      board: board._id,
+      type: "sticky" as const,
+      position: { x: (i % 10) * 300, y: 9000 + Math.floor(i / 10) * 250 },
+      width: 160,
+      height: 120,
+      text: `Note ${i + 1}`,
+      color: "yellow" as const,
+      createdBy: userId,
+    })),
+  );
+  await WhiteboardEdges.insertManyAsync(
+    Array.from({ length: HUNT_SIZE.lines }, (_, i) => ({
+      hunt: huntId,
+      board: board._id,
+      source: stickies[i]!,
+      target: stickies[(i + 1) % stickies.length]!,
+      createdBy: userId,
+    })),
+  );
+  return { boardId: board._id, firstFrame };
+}
 
 async function tagIdsByName(huntId: string, names: string[]) {
   const ids: string[] = [];
@@ -302,6 +418,8 @@ export function createTestHandler({ config, huntId }: TestModeOptions) {
               await recomputeViewers(huntId);
               return json(200, {});
             }
+            case "huntSizedBoard":
+              return json(200, await seedHuntSizedBoard(huntId));
             case "imageBucket":
               if (fixture.on) {
                 process.env.S3_IMAGE_BUCKET_NAME =

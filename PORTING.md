@@ -484,6 +484,32 @@ hunt (the settings to every board). `lib/discord.ts` (the avatar url) and
 down; `lib/models/DiscordAccount.ts` is unchanged. `lib/models/Puzzles.ts`
 keeps `lockedSummary` too.
 
+## The source's client unit tests and scale test
+
+New. `tests/acceptance/unit/` holds the source's
+`tests/unit/imports/client` tests that cover the board (the comment panel,
+editable text, the keyboard inset, live updates, who's editing what, board
+files and writes, the colour picker, floating lines, the frame toolbox, the
+image, ink and shape nodes, board search, touch and the chat editor's
+content), and `tests/acceptance/whiteboardScale.tsx` the scale test. They
+run in the browser after `whiteboard.tsx`, as the source ran them (mocha,
+chai, sinon and Testing Library in the page), and aren't named `.test.`,
+so `bun test` leaves them alone. Imports point at `client/` and `lib/`;
+otherwise they're the source's but for these:
+
+- The comment panel renders without `huntId` or `puzzleId`, and its
+  messages are on a board rather than a puzzle.
+- Who's-editing writes presence through the store (`set`, `remove`) where
+  it wrote to Minimongo's local collection.
+- Board files' refusal checks `instanceof` where it used
+  `assert.isRejected`.
+- The scale test seeds its board through test mode (`huntSizedBoard`: 20
+  more rounds of 10 puzzles in the test hunt, placed as the feed would,
+  then 300 strokes, 50 notes and 50 lines) where it called a method, opens
+  the page's socket afresh to be sent the whole board, and logs its timings
+  to the console. The ceilings are the source's: 8 s to the first card and
+  to the ink, 2 s to a saved drag.
+
 ## Comments in Jolly Roger
 
 New. With the feed on, a board's comments live in Jolly Roger as chat
