@@ -214,7 +214,8 @@ const FeedersContents = ({
                   detail = (
                     <>
                       <FontAwesomeIcon icon={faLock} />{" "}
-                      {t("whiteboard.feeders.locked", "Locked")}
+                      {p.lockedSummary ??
+                        t("whiteboard.feeders.locked", "Locked")}
                     </>
                   );
                 } else if (p.answers.length > 0) {

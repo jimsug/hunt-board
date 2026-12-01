@@ -57,6 +57,7 @@ import { MAX_LIVE_SELECTION } from "lib/whiteboard/limits";
 import sinon from "sinon";
 import type { BoardConnection } from "./harness";
 import {
+  addPuzzleSubscriber,
   setHuntArchived as archiveHunt,
   boardContainer,
   clearVersionsOf,
@@ -71,8 +72,11 @@ import {
   navigation,
   OPERATOR,
   pageConnection,
+  removeHuntPerson,
+  removePuzzleSubscriber,
   resetService,
   SECOND,
+  setHuntPerson,
   setImageBucketOn,
   setLocation,
   stabilize,
@@ -1784,6 +1788,46 @@ describe("whiteboard page", function () {
         await setPuzzleAnswers.callPromise({ puzzleId: robber, answers: [] });
       }
       await waitFor(() => assert.notInclude(header(), "Finished"));
+    });
+
+    it("shows the people the puzzle list would on a card", async function () {
+      this.timeout(30000);
+      const cardId = await nodeFor({ puzzle: robber });
+      const viewer = Random.id();
+      const gone = Random.id();
+      await setHuntPerson(viewer, "Vic");
+      await setHuntPerson(gone, "Gail");
+      // Vic has the puzzle open; Gail's only trace is a tab she hid ten
+      // minutes ago, which the puzzle list no longer counts
+      await addPuzzleSubscriber({
+        puzzleId: robber,
+        userId: viewer,
+        visible: true,
+        ageMs: 0,
+      });
+      await addPuzzleSubscriber({
+        puzzleId: robber,
+        userId: gone,
+        visible: false,
+        ageMs: 10 * 60 * 1000,
+      });
+      try {
+        await goTo(`${boardPath}?puzzle=${robber}`);
+        await waitFor(
+          () => {
+            const eye = nodeElement(cardId)?.querySelector("svg.fa-eye");
+            assert.exists(eye);
+            // The eye's group holds the viewers' avatars, here initials
+            assert.equal(eye.parentElement?.textContent, "V");
+          },
+          { timeout: 20000 },
+        );
+      } finally {
+        await removePuzzleSubscriber(robber, viewer);
+        await removePuzzleSubscriber(robber, gone);
+        await removeHuntPerson(viewer);
+        await removeHuntPerson(gone);
+      }
     });
 
     it("shows a card's priority, stuck flag and needs: tags", async function () {

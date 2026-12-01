@@ -243,9 +243,15 @@ export interface Snapshot {
   edges: object[];
   versions: object[];
   comments: object[];
-  // The hunt's copies, on the hunt's board only
+  // The hunt's people (names and avatars), the hunt itself, and the
+  // server-wide settings (tag synonyms, where custom avatars live)
+  people?: object[];
+  hunt?: object;
+  settings?: object;
+  // The hunt's copies, and who's on each puzzle, on the hunt's board only
   puzzles?: object[];
   tags?: object[];
+  puzzleViewers?: object[];
 }
 
 export interface Welcome {

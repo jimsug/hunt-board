@@ -101,7 +101,7 @@ import useWhiteboardSync, {
   selectionUnits,
 } from "client/hooks/useWhiteboardSync";
 import useWhiteboardUndo from "client/hooks/useWhiteboardUndo";
-import { Puzzles, useTracker, WhiteboardEdges } from "client/store";
+import { Hunts, Puzzles, useTracker, WhiteboardEdges } from "client/store";
 import type {
   WhiteboardShape,
   WhiteboardStrokeWidth,
@@ -2738,9 +2738,7 @@ const CanvasInner = ({
       <UnreadBadge count={listUnread} />
     </Button>
   );
-  // The service doesn't know the hunt's name, so a download is named for
-  // "hunt".
-  const huntName: string | undefined = undefined;
+  const huntName = useTracker(() => Hunts.findOne(huntId)?.name, [huntId]);
   // Downloads the board: a picture of it as it's shown (without ink while
   // ink is hidden, and the version while one is previewed), or its data as
   // it's stored, ink and all.

@@ -1,5 +1,6 @@
 import type { BoardCommentType } from "lib/models/BoardComments";
 import BoardCommentsModel from "lib/models/BoardComments";
+import type { DiscordAccountType } from "lib/models/DiscordAccount";
 import type { PuzzleType } from "lib/models/Puzzles";
 import PuzzlesModel from "lib/models/Puzzles";
 import type { TagType } from "lib/models/Tags";
@@ -19,6 +20,8 @@ import type {
   Welcome,
   WhiteboardLiveState,
 } from "lib/protocol";
+import type { PuzzleViewers as PuzzleViewersEntry } from "lib/puzzleViewers";
+import type { TagSynonymRule } from "lib/tagNames";
 import { Collection } from "./collection";
 
 // The client's copy of each server collection, under the names the board's
@@ -57,15 +60,48 @@ export const WhiteboardPresence = new Collection<WhiteboardPresenceType>(
   "presence",
 );
 
-// The people seen on the board this session, by id, for names on cursors,
-// comments, locks and versions. Jolly Roger had every user's profile; here a
-// name is only known once its owner has been on the board.
+// The hunt's people, by id, for names and avatars on cursors, comments,
+// locks, versions and cards: the feed's copy of Jolly Roger's profiles, plus
+// anyone seen on the board whom the feed hasn't brought (a token's name).
 export interface UserType {
   _id: string;
   displayName: string;
+  discordAccount?: DiscordAccountType;
+  customAvatar?: string;
 }
 
 export const Users = new Collection<UserType>("users");
+
+// The hunt, as much of it as the board reads
+export interface HuntType {
+  _id: string;
+  name?: string;
+  allowUnlockablePuzzles?: boolean;
+}
+
+export const Hunts = new Collection<HuntType>("hunts");
+
+// Who's on each puzzle's call or has it open, by puzzle, as the puzzle list
+// shows them (lib/puzzleViewers.ts, worked out by the server)
+export type PuzzleViewersType = {
+  _id: string;
+  hunt: string;
+} & PuzzleViewersEntry;
+
+export const PuzzleViewers = new Collection<PuzzleViewersType>(
+  "puzzle_viewers",
+);
+
+// Jolly Roger's server-wide settings the board reads, one document
+export interface ServiceSettingsType {
+  _id: "service";
+  tagSynonyms?: TagSynonymRule[];
+  avatarUrlPrefix?: string;
+}
+
+export const ServiceSettings = new Collection<ServiceSettingsType>(
+  "service_settings",
+);
 
 const byName = new Map<string, Collection<{ _id: string }>>(
   [
@@ -76,15 +112,22 @@ const byName = new Map<string, Collection<{ _id: string }>>(
     BoardComments,
     Puzzles,
     Tags,
+    Users,
+    Hunts,
+    PuzzleViewers,
+    ServiceSettings,
   ].map((collection) => [collection.name, collection as never]),
 );
 
 // Which connection is this tab's, so its own presence isn't shown back to it
 let ownConnection: string | undefined;
 
+// A name from a token or presence; the feed's profile, where there is one,
+// keeps its avatar
 function rememberUser(user: string, name: string) {
-  if (Users.findOne(user)?.displayName !== name) {
-    Users.set({ _id: user, displayName: name });
+  const known = Users.findOne(user);
+  if (known?.displayName !== name) {
+    Users.set({ ...known, _id: user, displayName: name });
   }
 }
 
@@ -96,6 +139,22 @@ export function applySnapshot(boardId: string, snapshot: Snapshot) {
   BoardComments.replaceAll(snapshot.comments as BoardCommentType[]);
   if (snapshot.puzzles) Puzzles.replaceAll(snapshot.puzzles as PuzzleType[]);
   if (snapshot.tags) Tags.replaceAll(snapshot.tags as TagType[]);
+  PuzzleViewers.replaceAll(
+    (snapshot.puzzleViewers ?? []) as PuzzleViewersType[],
+  );
+  if (snapshot.people) {
+    // Anyone the server didn't send but this tab has seen keeps their name
+    const people = snapshot.people as UserType[];
+    const sent = new Set(people.map((person) => person._id));
+    Users.replaceAll([
+      ...people,
+      ...Users.all().filter((user) => !sent.has(user._id)),
+    ]);
+  }
+  Hunts.replaceAll(snapshot.hunt ? [snapshot.hunt as HuntType] : []);
+  if (snapshot.settings) {
+    ServiceSettings.replaceAll([snapshot.settings as ServiceSettingsType]);
+  }
   // A fresh socket gets everyone's presence again with its first presence
   // message
   WhiteboardPresence.replaceAll(

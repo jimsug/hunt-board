@@ -53,6 +53,8 @@ The same path serves every edit: lines, ink segments, deletes, the edit policy, 
 
 On every connect the feed resends everything and reconciles: copies the server no longer sends are soft-deleted. The service account is an ordinary member of every hunt; it reads what a member reads and writes nothing to Jolly Roger.
 
+Beside the copies, `server/feed/people.ts` keeps the hunt's people (names, Discord and custom avatars), the hunt's name, who's on each puzzle and the tag synonyms in memory (`server/huntData.ts`). People come from a publication Jolly Roger serves to the service account only (`BoardService.publications.peopleForHunt`), keyed by hunt and user, since one connection serves every hunt. Who's on each puzzle is the puzzle list's own sum (`lib/puzzleViewers.ts`) over the hunt's call peers, puzzle subscribers and puzzle statuses, redone a moment after a change and every minute. The rooms send it all in the snapshot and as `change`s to the boards of that hunt.
+
 ### 5. Someone restores a version
 
 1. History (`HistoryPanel.tsx`, `useVersionPreview.ts`) lists versions from the snapshot; picking one calls `fetchVersion` for its chunks, which the client decompresses and shows as a preview with the differences marked.
@@ -76,7 +78,7 @@ On every connect the feed resends everything and reconciles: copies the server n
 - **Every model write notifies; rooms only forward.** If something doesn't update on screen, it's either not written through a model or the room's routing (`doc.board`, `doc.hunt`) doesn't match.
 - **Presence is never stored.** Rooms hold it; a restart forgets it; that's intended.
 - **Caps live in `lib/whiteboard/limits.ts` and are enforced server-side** regardless of what the client does. The client reads the same file to disable controls early.
-- **The service writes nothing to Jolly Roger.** The feed's account is used for `login` and two subscriptions; the DDP client can call methods, which is the blast radius if the host is compromised.
+- **The service writes nothing to Jolly Roger.** The feed's account is used for `login` and its subscriptions (puzzles and tags, people, presence, the tag synonyms); the DDP client can call methods, which is the blast radius if the host is compromised.
 - **Ids are Meteor-style everywhere** (`lib/typedModel/regexes.ts`), including the user, hunt and puzzle ids in a token; anything else is refused at hello.
 
 ## The adapter, file by file

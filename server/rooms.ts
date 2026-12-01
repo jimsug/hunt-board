@@ -17,6 +17,15 @@ import type {
 import { MAX_SOCKETS_PER_USER_PER_BOARD } from "lib/whiteboard/limits";
 import type { Change } from "./changes";
 import { onChange } from "./changes";
+import type { HuntDataChange } from "./huntData";
+import {
+  currentSettings,
+  huntInfoOf,
+  onHuntData,
+  PUZZLE_VIEWERS,
+  peopleOf,
+  puzzleViewersOf,
+} from "./huntData";
 import type { LivePresence, RoomLive } from "./live";
 import {
   applyLive,
@@ -92,7 +101,7 @@ async function loadRoom(boardId: string): Promise<Room> {
     unsubscribe: () => {},
     dropTimer: null,
   };
-  room.unsubscribe = onChange((change) => {
+  const stopChanges = onChange((change) => {
     try {
       forward(room, change);
     } catch (error) {
@@ -103,6 +112,11 @@ async function loadRoom(boardId: string): Promise<Room> {
       });
     }
   });
+  const stopHuntData = onHuntData((change) => forwardHuntData(room, change));
+  room.unsubscribe = () => {
+    stopChanges();
+    stopHuntData();
+  };
   return room;
 }
 
@@ -158,16 +172,21 @@ export async function snapshot(
   ).fetchAsync();
   const comments = await BoardComments.find({ board: boardId }).fetchAsync();
   const isHuntBoard = board.puzzle === undefined;
+  const hunt = huntInfoOf(board.hunt);
   return {
     board,
     nodes,
     edges,
     versions,
     comments,
+    people: peopleOf(board.hunt),
+    ...(hunt ? { hunt } : {}),
+    settings: currentSettings(),
     ...(isHuntBoard
       ? {
           puzzles: await Puzzles.find({ hunt: board.hunt }).fetchAsync(),
           tags: await Tags.find({ hunt: board.hunt }).fetchAsync(),
+          puzzleViewers: puzzleViewersOf(board.hunt),
         }
       : {}),
   };
@@ -388,6 +407,22 @@ function forward(room: Room, change: Change) {
   for (const seat of room.seats.values()) {
     deliver(seat, outline && seat.member.hideInk ? outline : message);
   }
+}
+
+// Sends what the feed brought about the room's hunt (or every hunt) down to
+// its sockets. Who's on each puzzle only matters where there are cards.
+function forwardHuntData(room: Room, change: HuntDataChange) {
+  const board = room.live.board;
+  if (change.hunt !== null && change.hunt !== board.hunt) return;
+  if (change.collection === PUZZLE_VIEWERS && board.puzzle !== undefined) {
+    return;
+  }
+  broadcast(room, {
+    t: "change",
+    collection: change.collection,
+    id: change.id,
+    doc: change.doc,
+  });
 }
 
 // The board document changed: a policy or editors change takes live edits

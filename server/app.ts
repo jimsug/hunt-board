@@ -3,6 +3,7 @@ import type { Config } from "./config";
 import type { Feed, FeedOptions } from "./feed";
 import { startFeed } from "./feed";
 import { createHttpHandler } from "./http";
+import { startViewerRefresh, stopViewerRefresh } from "./huntData";
 import Logger from "./logger";
 import { closeRooms } from "./rooms";
 import { deferredSyncsDone } from "./whiteboard";
@@ -71,6 +72,9 @@ export function startService({
   });
   const boundPort = server.port ?? port;
   const feed = config.feed.enabled ? startFeed(config, feedOptions) : undefined;
+  // Who's on each puzzle is worked out again every minute while there's a
+  // feed, so the passive viewers age out
+  if (feed) startViewerRefresh();
   let stopped = false;
 
   // The timers never keep the process up on their own; a stop clears them,
@@ -101,6 +105,7 @@ export function startService({
       stopped = true;
       clearTimeout(firstPrune);
       if (pruneTimer) clearInterval(pruneTimer);
+      stopViewerRefresh();
       await pruning;
       await feed?.stop();
       await closeRooms((member) => member.close(1001, "Service stopping"));

@@ -133,6 +133,23 @@ export const fillInkOnBoard = (boardId: string, spare: number) =>
 export const clearVersionsOf = (boardId: string) =>
   fixture({ op: "clearVersions", boardId });
 
+// One of the hunt's people, as Jolly Roger's people feed brings them
+export const setHuntPerson = (userId: string, displayName?: string) =>
+  fixture({ op: "person", userId, displayName });
+export const removeHuntPerson = (userId: string) =>
+  fixture({ op: "person", userId, remove: true });
+
+// A tab with a puzzle open (or hidden ageMs ago), as Jolly Roger's
+// presence brings it
+export const addPuzzleSubscriber = (sub: {
+  puzzleId: string;
+  userId: string;
+  visible: boolean;
+  ageMs: number;
+}) => fixture({ op: "subscriber", ...sub });
+export const removePuzzleSubscriber = (puzzleId: string, userId: string) =>
+  fixture({ op: "subscriber", puzzleId, userId, remove: true });
+
 export const TEST_BUCKET = {
   bucketName: "jr-test-images",
   bucketRegion: "us-east-1",

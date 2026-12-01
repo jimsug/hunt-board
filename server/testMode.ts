@@ -13,6 +13,12 @@ import { withUser } from "lib/typedModel/userContext";
 import { MAX_INK_POINTS_PER_BOARD } from "lib/whiteboard/limits";
 import { z } from "zod";
 import type { Config } from "./config";
+import {
+  recomputeViewers,
+  resetHuntData,
+  setPerson,
+  setSubscriber,
+} from "./huntData";
 import WhiteboardVersionChunks from "./models/WhiteboardVersionChunks";
 import { closeRooms } from "./rooms";
 import { signToken } from "./token";
@@ -79,6 +85,23 @@ const FixtureBody = z.discriminatedUnion("op", [
   // The board's history, afresh
   z.strictObject({ op: z.literal("clearVersions"), boardId: z.string() }),
   // Whether there's an image bucket, as the environment would say
+  // One of the hunt's people, as the people feed brings them
+  z.strictObject({
+    op: z.literal("person"),
+    userId: z.string().regex(Id),
+    displayName: z.string().min(1).optional(),
+    remove: z.boolean().optional(),
+  }),
+  // A tab with a puzzle open (or hidden ageMs ago), as Jolly Roger's
+  // subscribers publication sends it; remove takes it away
+  z.strictObject({
+    op: z.literal("subscriber"),
+    puzzleId: z.string().regex(Id),
+    userId: z.string().regex(Id),
+    visible: z.boolean().optional(),
+    ageMs: z.number().int().nonnegative().optional(),
+    remove: z.boolean().optional(),
+  }),
   z.strictObject({
     op: z.literal("imageBucket"),
     on: z.boolean(),
@@ -207,6 +230,7 @@ export function createTestHandler({ config, huntId }: TestModeOptions) {
       case "/test/reset": {
         await closeRooms((member) => member.close(1001, "Reset"));
         resetBigReads();
+        resetHuntData();
         await deferredSyncsDone();
         for (const collection of await db().collections()) {
           await collection.deleteMany({});
@@ -253,6 +277,31 @@ export function createTestHandler({ config, huntId }: TestModeOptions) {
                 board: fixture.boardId,
               });
               return json(200, {});
+            case "person":
+              setPerson(
+                huntId,
+                fixture.userId,
+                fixture.remove
+                  ? null
+                  : { displayName: fixture.displayName ?? fixture.userId },
+              );
+              return json(200, {});
+            case "subscriber": {
+              const topic = `puzzle:${fixture.puzzleId}`;
+              setSubscriber(
+                `${topic}:${fixture.userId}`,
+                fixture.remove
+                  ? null
+                  : {
+                      name: topic,
+                      user: fixture.userId,
+                      visible: fixture.visible ?? true,
+                      updatedAt: new Date(Date.now() - (fixture.ageMs ?? 0)),
+                    },
+              );
+              await recomputeViewers(huntId);
+              return json(200, {});
+            }
             case "imageBucket":
               if (fixture.on) {
                 process.env.S3_IMAGE_BUCKET_NAME =

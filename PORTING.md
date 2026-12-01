@@ -80,7 +80,7 @@ source.
   `WhiteboardVersions.ts` are unchanged.
 - `Puzzles.ts` and `Tags.ts` are cut down to the fields the board code and its
   tests read (same names as Jolly Roger's, which will feed them over DDP).
-  Puzzles loses the note, lock summary and `url` index; Tags is as it was.
+  Puzzles loses the note and the `url` index; Tags is as it was.
 - `BoardComments.ts` replaces `ChatMessages.ts`: a board's comments, replies
   and reactions as their own collection (`board_comments`) keyed by `board`
   rather than `puzzle`. The fields keep chat's names (`content`, `sender`,
@@ -444,6 +444,39 @@ over there and arriving here over DDP.
 - `config.ts`: `feed` from `JR_SERVICE_TOKEN`, `JR_SERVICE_EMAIL` and
   `JR_SERVICE_PASSWORD`, and `FEED`.
 
+## `server/feed/people.ts` and `server/huntData.ts`: people and presence
+
+New. What the board shows from Jolly Roger beside puzzles and tags, held in
+memory and fetched again after a restart:
+
+- For every hunt with a board, its people and the hunt, from
+  `BoardService.publications.peopleForHunt` (`{ huntId }`), which Jolly
+  Roger serves to its board service account only: a `board_people`
+  document per member keyed `<hunt>:<user>` (name, Discord account, custom
+  avatar), since one connection serves every hunt and Meteor would merge a
+  person in two hunts into one hunt-less document; and `board_hunts` (the
+  name and `allowUnlockablePuzzles`).
+- For every hunt with a hunt board, who's on each puzzle: the puzzle
+  list's inputs (`subscribers.fetchAll`, `mediasoup:metadataAll`,
+  `UserStatuses.publications.forHunt`) run through Jolly Roger's
+  `computePuzzleViewers` (`lib/puzzleViewers.ts`, unchanged, with
+  `lib/presenceStatus.ts` cut down to its one constant) a moment after a
+  burst of changes and every minute after, limited to the hunt's puzzles.
+- Server-wide: the `tag.synonyms` setting
+  (`Settings.publications.tagSynonymsForHuntApp`), which `tagSynonyms.ts`
+  now returns, and the image bucket's url prefix for custom avatars, which
+  comes with every logged-in connection.
+
+After a reconnect the server sends everything again; what it doesn't send
+by the time every subscription is ready is dropped. Rooms put it in the
+snapshot (`people`, `hunt`, `settings`, and `puzzleViewers` on a hunt
+board) and send each change as a `change` on the `users`, `hunts`,
+`puzzle_viewers` and `service_settings` collections, to the boards of its
+hunt (the settings to every board). `lib/discord.ts` (the avatar url) and
+`client/avatarUtils.ts` (the custom avatar's url) are Jolly Roger's, cut
+down; `lib/models/DiscordAccount.ts` is unchanged. `lib/models/Puzzles.ts`
+keeps `lockedSummary` too.
+
 ## `client/`: the board in the browser
 
 Jolly Roger's whiteboard canvas (`imports/client/components/whiteboard/`,
@@ -570,13 +603,12 @@ brings the snapshot again, with or without the ink's points.
   (React escapes).
 - `WhiteboardCanvas.tsx`: no `puzzleId` prop (comments are board-keyed), no
   presence subscription (presence comes with the room), no
-  `PuzzlePeopleProvider`, no hunt name for the download's file name (the
-  service doesn't know it, so a download is "hunt-...").
+  `PuzzlePeopleProvider` (who's on each puzzle comes worked out from the
+  server); the hunt's name for the download's file name is `Hunts`'.
 - `canvasChrome.tsx`: `PuzzlePeopleProvider` gone with the people.
-- `PuzzleCardNode.tsx`: the people row (who's on a call or has the puzzle
-  open) is gone; a locked puzzle shows as locked from `puzzle.locked` alone
-  (no `allowUnlockablePuzzles` hunt setting, no `lockedSummary` in the copy).
-- `FeedersButton.tsx`: no `lockedSummary`.
+- `PuzzleCardNode.tsx`: the people row reads the puzzle's `PuzzleViewers`
+  document (the server's `computePuzzleViewers`) where Jolly Roger's read
+  `PeopleContext`; the rest is as it was.
 - `CommentComposer.tsx`: a textarea in place of the chat editor. Enter
   sends, Shift+Enter breaks the line, `@` offers the names of the people
   seen on the board (those here now first) and completes to the name as
@@ -594,17 +626,20 @@ brings the snapshot again, with or without the ink's points.
   place of chat and the backing puzzle.
 - `useLinkedComment.ts`: "comments loaded" is the welcome having arrived,
   in place of `ChatLoadedContext`.
-- `EditPolicyModal.tsx`: the people who may edit are a textarea of Jolly
-  Roger user ids, one per line, in place of react-select over the hunt's
-  members (the service knows no names but those seen on the board). No
-  `huntId`, and no "everyone is an operator" note.
+- `EditPolicyModal.tsx`: react-select over the hunt's people as the feed
+  brings them (`Users`), so no subscription and nothing loading. No
+  `huntId`, and no "everyone is an operator" note (the service doesn't know
+  the hunt's default roles).
 - `HistoryPanel.tsx`: no versions subscription (they come with the
   snapshot); names from `Users`.
-- `Avatar.tsx`, `AvatarStack.tsx`, `NodeContributors.tsx`,
-  `useAvatarUsers.ts`: initials only; `discordAccount` is gone.
+- `Avatar.tsx`: Jolly Roger's, and where a caller passes no Discord account
+  or custom avatar it looks them up in `Users` by id, so the callers stay as
+  they were. Custom avatars are read from the url prefix in
+  `ServiceSettings`.
 - `LockBadge.tsx`, `useWhiteboardNames.ts`, `indexedDisplayNames.ts`:
-  `Users` in place of `MeteorUsers`. A name is known only once its owner has
-  been on the board this session; otherwise "Unknown"/"Someone".
+  `Users` in place of `MeteorUsers`, filled with the hunt's people by the
+  feed; someone the feed doesn't know (a token's name before it arrives) is
+  known once they've been on the board, else "Unknown"/"Someone".
 - `CursorLayer.tsx` and `useWhiteboardLive.ts`: the cursor goes every
   100 ms like a drag (was 200), and each hop on screen glides for the gap
   since the previous update, clamped to 60 to 250 ms, so a remote cursor
@@ -613,16 +648,14 @@ brings the snapshot again, with or without the ink's points.
   Image button stays, disabled while the welcome says `imagesEnabled` is
   off; `uploadChatImage` fails every upload as "nowhere to store images"
   until uploads have their workstream, and takes no puzzle id.
-- `useTagSynonyms.ts`: the built-in `TAG_SYNONYMS` (no settings
-  subscription), as the server does.
+- `useTagSynonyms.ts`: `ServiceSettings`' table, else the built-in one.
 - `RelativeTime.tsx`: `window.setTimeout` for `Meteor.setTimeout`.
-- `theme.ts`: `reactSelectTheme` removed with react-select.
 - `search.ts`: the guess matcher dropped (no guesses here).
 - `lib/chatMessagePlainText.ts`, `lib/nodeIsMention.ts`,
   `lib/nodeIsPuzzle.ts`: over the `BoardComments` content types, without
   image and role-mention nodes; the firehose form is gone.
 
-Not brought across: `PeopleContext.ts`, `ChatLoadedContext.ts`,
+Not brought across: `PeopleContext.ts` (the cards read `PuzzleViewers`), `ChatLoadedContext.ts`,
 `ShowOnBoardLink.tsx` (a Jolly Roger page's link into the board),
 `useTypedSubscribe.ts`, `usePuzzleViewers*.ts`, `useMentionableUsers.ts`,
 `useEditorImageUpload.ts`, `useSubscribeDisplayNames.ts`, `FancyEditor`,
@@ -693,7 +726,9 @@ The helpers at the top of the test file are rewritten for the data layer
   `/test/fixture`: `createPuzzle`, `addPuzzleTag`, `removePuzzleTag`,
   `destroyPuzzle`, `undestroyPuzzle`, `setPuzzleAnswers`,
   `markPuzzleDeleted`, `clearWhiteboardVersions`, `fillInk`,
-  `setImageBucket`. `clearPuzzleSubscribers` as a round trip is
+  `setImageBucket`; `createTestUser` and `addPuzzleSubscriber` are the
+  `person` and `subscriber` fixtures, which write what the people feed would
+  bring. `clearPuzzleSubscribers` as a round trip is
   `pageConnection().roundTrip()`. Every fixture write ends with the same
   round trip, so it settles once the page's store has what it changed, as
   a Meteor method's promise settled after its writes had reached the
@@ -703,7 +738,6 @@ The helpers at the top of the test file are rewritten for the data layer
 - The "offline" test sets the `connection` cell where it stubbed
   `Meteor.status`; the double-click test checks `navigation.went()` (the
   router shim's `topNavigation` seam) where it read the router's location.
-- A download is named `hunt-...`: the service doesn't know the hunt's name.
 - "turns the Image tool, pasting and dropping off" has no upload to spy on
   (the port's `uploadChatImage` is a module function); it checks nothing
   landed on the board instead. The three image tests that only place image
@@ -730,8 +764,8 @@ The helpers at the top of the test file are rewritten for the data layer
   the phone test finds `button[aria-label="✅"]` where it found
   emoji-picker-react's `[data-unified="2705"]`.
 
-Of the source's 204 cases, 184 are kept (186 as run, since the touch
-target test is written for three zooms) and 20 dropped, with the reason:
+Of the source's 204 cases, 185 are kept (187 as run, since the touch
+target test is written for three zooms) and 19 dropped, with the reason:
 
 - `offers operators a button to create the board` and `doesn't offer to
   create a board on an archived hunt`: the create-board page (a board comes
@@ -744,8 +778,6 @@ target test is written for three zooms) and 20 dropped, with the reason:
   page to its card on the board`, `keeps a replaced puzzle's card where it
   was, for its replacement` (driven from the puzzle list): Jolly Roger's
   own pages.
-- `shows the people the puzzle list would on a card`: people on cards from
-  Jolly Roger's presence.
 - `gets a handle from typedSubscribe.async for a subscription that's
   already ready`: `typedSubscribe`.
 - `adds an image from the Image tool in the middle of the view, no wider
@@ -789,12 +821,4 @@ What the tests found and what changed for them:
 
 ## Left for later workstreams
 
-- Image uploads and the signed policy; the `tag.synonyms` setting.
-- Names for people who haven't been on the board this session (a
-  comment's author, a version's editors, who locked a node): the feed or
-  the token could bring them.
-- The edit policy's list of editors as names rather than ids, once the
-  service knows the hunt's members.
-- Jolly Roger's adapter answering `{ t: "token" }` from the frame with a
-  fresh token, and passing `?comment=`, `?puzzle=`, `?node=` and `?v=`
-  through to the iframe's url.
+- Image uploads and the signed policy.
