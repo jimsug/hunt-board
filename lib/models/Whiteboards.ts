@@ -19,6 +19,10 @@ const Whiteboard = withCommon(
     // The puzzle the board is scoped to, for a puzzle's board; unset on the
     // hunt's board, the one placement puts cards on.
     puzzle: foreignKey.optional(),
+    // The Jolly Roger puzzle whose chat holds a hunt board's comments (its
+    // hidden whiteboard puzzle), as Jolly Roger gives it when it asks for
+    // the board. A puzzle's board uses that puzzle's chat.
+    chatPuzzle: foreignKey.optional(),
     // Set by Jolly Roger once the hunt is archived. Access is the token's
     // business; this only lets history thin sooner.
     archived: z.boolean().optional(),

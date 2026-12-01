@@ -67,3 +67,24 @@ export const MAX_VERSION_BYTES_PER_BOARD = 256 * 1024 * 1024;
 // plus every reset and restore.
 export const VERSION_IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 export const VERSION_KEEP_AFTER_HUNT = 10;
+
+// Comments live in Jolly Roger; the service passes each comment call on.
+// A call it can't get an answer to in JR_CALL_TIMEOUT_MS fails, as do calls
+// past JR_CALLS_IN_FLIGHT at once plus JR_CALL_QUEUE waiting, so a slow
+// Jolly Roger sees a bounded number of calls. A tab sends one comment write
+// at a time and tries it COMMENT_SEND_ATTEMPTS times (waiting
+// COMMENT_RETRY_BASE_MS, doubling) before offering to try again.
+export const JR_CALL_TIMEOUT_MS = 10_000;
+export const JR_CALLS_IN_FLIGHT = 8;
+export const JR_CALL_QUEUE = 32;
+export const COMMENT_SEND_ATTEMPTS = 3;
+export const COMMENT_RETRY_BASE_MS = 2000;
+
+// Pins the board moves itself (a node deleted or restored) go to Jolly Roger
+// in batches of at most MAX_PIN_UPDATES_PER_CALL, PIN_UPDATE_ATTEMPTS times
+// each (waiting PIN_RETRY_BASE_MS, doubling), after which they wait for the
+// next reconnect or room to open. At most MAX_PENDING_PINS are held.
+export const MAX_PIN_UPDATES_PER_CALL = 200;
+export const PIN_UPDATE_ATTEMPTS = 3;
+export const PIN_RETRY_BASE_MS = 1000;
+export const MAX_PENDING_PINS = 2000;

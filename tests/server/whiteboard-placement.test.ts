@@ -1046,6 +1046,7 @@ describe("whiteboard", () => {
           node: card._id,
           x: 3,
           y: 4,
+          puzzle: puzzle._id,
         });
       });
     });
@@ -1442,6 +1443,7 @@ describe("whiteboard", () => {
         node: card._id,
         x: 10,
         y: 20,
+        puzzle: card.puzzle,
       });
       assert.deepEqual((await BoardComments.findOneAsync(onFrame))?.comment, {
         node: angerFrame._id,

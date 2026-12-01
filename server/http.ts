@@ -3,12 +3,13 @@ import path from "node:path";
 import { isServiceError } from "lib/compat/error";
 import FixtureHunt from "lib/fixtureHunt";
 import Whiteboards from "lib/models/Whiteboards";
+import { Id } from "lib/typedModel/regexes";
 import { z } from "zod";
 import type { Config } from "./config";
 import Logger from "./logger";
 import { activityOf } from "./rooms";
 import { createTestHandler } from "./testMode";
-import { deleteBoard, ensureBoard } from "./whiteboard";
+import { deleteBoard, ensureBoard, setBoardChatPuzzle } from "./whiteboard";
 
 // What the service answers over plain HTTP: the API Jolly Roger calls with
 // the shared secret, the health check, and the built client. Everything
@@ -21,6 +22,8 @@ const ScopeBody = z.strictObject({
     hunt: z.string().min(1),
     puzzle: z.string().min(1).optional(),
   }),
+  // A hunt board's chat puzzle in Jolly Roger, where its comments live
+  chatPuzzle: z.string().regex(Id).optional(),
 });
 
 const json = (status: number, body: unknown, headers: HeadersInit = {}) =>
@@ -75,9 +78,14 @@ export function createHttpHandler({ config, distDir = DIST_DIR }: HttpOptions) {
     }
     const parsed = ScopeBody.safeParse(body);
     if (!parsed.success) {
-      return json(400, { error: "Body must be { scope: { hunt, puzzle? } }" });
+      return json(400, {
+        error: "Body must be { scope: { hunt, puzzle? }, chatPuzzle? }",
+      });
     }
     const id = await ensureBoard(parsed.data.scope);
+    if (parsed.data.chatPuzzle && !parsed.data.scope.puzzle) {
+      await setBoardChatPuzzle(id, parsed.data.chatPuzzle);
+    }
     return json(200, { id, url: boardUrl(id) });
   }
 

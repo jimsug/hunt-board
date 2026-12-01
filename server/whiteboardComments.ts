@@ -3,10 +3,13 @@ import type { WhiteboardNodeType } from "lib/models/WhiteboardNodes";
 import WhiteboardNodes from "lib/models/WhiteboardNodes";
 import { CARD_HEIGHT, CARD_WIDTH } from "lib/whiteboard/layout";
 import { MAX_FRAME_DEPTH } from "lib/whiteboard/limits";
+import { pinsChanged } from "./pinSync";
 
 // Taking comment pins off nodes and putting them back. It imports no other
 // whiteboard server module, so placement in whiteboard.ts can use it as well
-// as edits and restores.
+// as edits and restores. A pin on a card carries the card's puzzle, for
+// Jolly Roger to tell its people about the comment; what moves here is sent
+// on to Jolly Roger (see pinSync.ts).
 
 async function absolutePosition(node: WhiteboardNodeType) {
   let { x, y } = node.position;
@@ -58,10 +61,14 @@ export async function detachComments(
           "comment.y": origin.y + clampOffset(message.comment.y, height),
           "comment.detachedFrom": node._id,
         },
-        $unset: { "comment.node": 1 },
+        $unset: { "comment.node": 1, "comment.puzzle": 1 },
       },
     );
   }
+  await pinsChanged(
+    boardId,
+    comments.map((message) => message._id),
+  );
 }
 
 // Puts free pins that came off a node (under any of the ids in from) back on
@@ -93,9 +100,16 @@ export async function reattachComments(
           "comment.node": node._id,
           "comment.x": clampOffset(message.comment.x - origin.x, width),
           "comment.y": clampOffset(message.comment.y - origin.y, height),
+          ...(node.type === "puzzle" && node.puzzle
+            ? { "comment.puzzle": node.puzzle }
+            : {}),
         },
         $unset: { "comment.detachedFrom": 1 },
       },
     );
   }
+  await pinsChanged(
+    boardId,
+    comments.map((message) => message._id),
+  );
 }

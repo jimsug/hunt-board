@@ -1,12 +1,15 @@
 import { afterAll, beforeAll, describe, it } from "bun:test";
 import { createHash } from "node:crypto";
 import { assert } from "chai";
+import type { Claims } from "lib/access";
 import { Random } from "lib/compat/random";
+import BoardComments from "lib/models/BoardComments";
 import Puzzles from "lib/models/Puzzles";
 import Tags from "lib/models/Tags";
 import WhiteboardNodes from "lib/models/WhiteboardNodes";
 import { MongoClient } from "mongodb";
 import { startService } from "../../server/app";
+import { postComment } from "../../server/comments";
 import type { Feed } from "../../server/feed";
 import { startFeed } from "../../server/feed";
 import {
@@ -15,10 +18,13 @@ import {
   puzzleViewersOf,
   viewersSettled,
 } from "../../server/huntData";
+import { pinsChanged } from "../../server/pinSync";
+import { signToken } from "../../server/token";
 import {
   deferredSyncsDone,
   deleteBoard,
   ensureBoard,
+  setBoardChatPuzzle,
 } from "../../server/whiteboard";
 import {
   resetDatabase,
@@ -26,7 +32,7 @@ import {
   tearDownDatabase,
   waitForAssertion,
 } from "./harness";
-import { testConfig } from "./service";
+import { SECRET, testConfig } from "./service";
 
 // The feed against a running Jolly Roger: the source checkout's app on
 // JR_TEST_URL, whose Mongo is JR_TEST_MONGO_URL (the dev Mongo one port up
@@ -179,6 +185,11 @@ describe.skipIf(!JR_URL)("feed from Jolly Roger", () => {
         .collection<JrDocument>("users")
         .deleteMany({ _id: { $in: [userId, memberId] } });
       await db.collection<JrDocument>("jr_userstatuses").deleteMany({ hunt });
+      await db.collection<JrDocument>("jr_chatmessages").deleteMany({ hunt });
+      await db.collection<JrDocument>("jr_documents").deleteMany({ hunt });
+      await db
+        .collection<JrDocument>("jr_settings")
+        .deleteMany({ name: "board.service" });
       await db.collection<JrDocument>("jr_hunts").deleteOne({ _id: hunt });
       await db.collection<JrDocument>("jr_tags").deleteMany({ hunt });
       await db.collection<JrDocument>("jr_puzzles").deleteMany({ hunt });
@@ -343,6 +354,96 @@ describe.skipIf(!JR_URL)("feed from Jolly Roger", () => {
         puzzleViewersOf(hunt).find((v) => v._id === puzzleOne)?.passiveViewers,
         [memberId],
       );
+    }, WAIT_MS);
+  });
+
+  it("writes the board's comments to Jolly Roger and brings back what's said there", async () => {
+    const db = jr.db();
+    const chatPuzzle = Random.id();
+    await db.collection<JrDocument>("jr_settings").insertOne({
+      _id: Random.id(),
+      name: "board.service",
+      value: {
+        url: "https://board.example.test",
+        secret: SECRET,
+        serviceUserId: userId,
+      },
+      ...stamp(),
+    });
+    await db.collection<JrDocument>("jr_puzzles").insertOne({
+      ...jrPuzzle(chatPuzzle, "Whiteboard", []),
+      expectedAnswerCount: 0,
+      kind: "whiteboard",
+    });
+    await db.collection<JrDocument>("jr_documents").insertOne({
+      _id: Random.id(),
+      hunt,
+      provider: "board",
+      value: {
+        id: boardId,
+        url: `https://board.example.test/boards/${boardId}`,
+        chatPuzzle,
+      },
+      ...stamp(),
+    });
+    await setBoardChatPuzzle(boardId, chatPuzzle);
+    await waitForAssertion(
+      () => assert.include(feed.comments.boards(), boardId),
+      WAIT_MS,
+    );
+
+    // Posted from the board, written in Jolly Roger, copied back
+    const member: Claims = {
+      v: 1,
+      scope: { hunt },
+      user: memberId,
+      name: "Feed test member",
+      mayEdit: true,
+      exp: Date.now() + 60_000,
+    };
+    const id = Random.id();
+    await postComment(
+      member,
+      boardId,
+      { id, text: "From the board", anchor: { x: 30, y: 40 } },
+      signToken(member, SECRET),
+    );
+    const written = await db
+      .collection<JrDocument>("jr_chatmessages")
+      .findOne({ _id: id });
+    assert.equal(written?.puzzle, chatPuzzle);
+    assert.equal(written?.sender, memberId);
+    await waitForAssertion(async () => {
+      const copy = await BoardComments.findOneAsync(id);
+      assert.equal(copy?.board, boardId);
+      assert.deepEqual(copy?.comment, { x: 30, y: 40 });
+    }, WAIT_MS);
+
+    // A reply written in Jolly Roger's chat reaches the board
+    const reply = Random.id();
+    await db.collection<JrDocument>("jr_chatmessages").insertOne({
+      _id: reply,
+      hunt,
+      puzzle: chatPuzzle,
+      content: { type: "message", children: [{ text: "From chat" }] },
+      sender: memberId,
+      timestamp: new Date(),
+      parentId: id,
+      thread: id,
+      ...stamp(),
+    });
+    await waitForAssertion(async () => {
+      assert.equal((await BoardComments.findOneAsync(reply))?.thread, id);
+    }, WAIT_MS);
+
+    // A pin the board moves reaches Jolly Roger
+    await BoardComments.updateAsync(id, { $set: { "comment.x": 300 } });
+    await pinsChanged(boardId, [id]);
+    await waitForAssertion(async () => {
+      const there = await db
+        .collection<JrDocument>("jr_chatmessages")
+        .findOne({ _id: id });
+      assert.equal((there?.comment as { x?: number } | undefined)?.x, 300);
     }, WAIT_MS);
   });
 
