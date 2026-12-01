@@ -239,7 +239,7 @@ import { movedPastSlop, TOUCH_SLOP } from "./touch";
 import type { WhiteboardActions } from "./WhiteboardContext";
 import WhiteboardContext from "./WhiteboardContext";
 import WhiteboardEdge from "./WhiteboardEdge";
-import type { ViewportMoves } from "./WhosHere";
+import type { FollowRequest, ViewportMoves } from "./WhosHere";
 import WhosHere, { ViewSender } from "./WhosHere";
 
 const nodeTypes = {
@@ -390,6 +390,11 @@ interface CanvasProps {
   onHideInkChange: (hideInk: boolean) => void;
   // Set to the canvas's way of showing a comment, for the board's chat.
   focusRef: React.RefObject<((threadId: string) => void) | undefined>;
+  // Someone the page around the board asked to follow (see WhosHere).
+  followRequest?: FollowRequest;
+  // A puzzle's own board, which has no puzzle cards, rounds or feeders, so
+  // none of the controls for them.
+  isPuzzleBoard: boolean;
   // A comment to show once the board has loaded (from a ?comment= link).
   initialComment?: string;
   onInitialCommentShown?: () => void;
@@ -410,6 +415,8 @@ const CanvasInner = ({
   isOperator,
   showMiniMap,
   compact,
+  followRequest,
+  isPuzzleBoard,
   coarse,
   boardLoaded,
   hideInk,
@@ -3005,6 +3012,7 @@ const CanvasInner = ({
                       paused={!!preview}
                       compact={compact}
                       setFollowedUser={live.setFollowedUser}
+                      followRequest={followRequest}
                       movesRef={viewportMoves}
                       onHeight={setWhosHereHeight}
                     />
@@ -3511,40 +3519,44 @@ const CanvasInner = ({
                           </Button>
                         </ButtonGroup>
                         <ButtonGroup size="sm">
-                          <Button
-                            variant={
-                              showFeederArrows
-                                ? "secondary"
-                                : "outline-secondary"
-                            }
-                            onClick={toggleFeederArrows}
-                            title={feederArrowsTitle}
-                            aria-label={feederArrowsTitle}
-                            aria-pressed={showFeederArrows}
-                          >
-                            <FontAwesomeIcon icon={faDiagramProject} />
-                          </Button>
+                          {!isPuzzleBoard && (
+                            <Button
+                              variant={
+                                showFeederArrows
+                                  ? "secondary"
+                                  : "outline-secondary"
+                              }
+                              onClick={toggleFeederArrows}
+                              title={feederArrowsTitle}
+                              aria-label={feederArrowsTitle}
+                              aria-pressed={showFeederArrows}
+                            >
+                              <FontAwesomeIcon icon={faDiagramProject} />
+                            </Button>
+                          )}
                           {hideInkButton}
-                          <Button
-                            variant={
-                              sidePanel === "hidden"
-                                ? "secondary"
-                                : "outline-secondary"
-                            }
-                            onClick={toggleHidden}
-                            title={notOnBoardTitle}
-                            aria-label={notOnBoardLabel}
-                            aria-pressed={sidePanel === "hidden"}
-                          >
-                            <FontAwesomeIcon icon={faEyeSlash} />
-                            {notOnBoardCount > 0 && ` ${notOnBoardCount}`}
-                          </Button>
+                          {!isPuzzleBoard && (
+                            <Button
+                              variant={
+                                sidePanel === "hidden"
+                                  ? "secondary"
+                                  : "outline-secondary"
+                              }
+                              onClick={toggleHidden}
+                              title={notOnBoardTitle}
+                              aria-label={notOnBoardLabel}
+                              aria-pressed={sidePanel === "hidden"}
+                            >
+                              <FontAwesomeIcon icon={faEyeSlash} />
+                              {notOnBoardCount > 0 && ` ${notOnBoardCount}`}
+                            </Button>
+                          )}
                           {historyButton}
                           {downloadButton}
-                          {historyOn && (
+                          {historyOn && !isPuzzleBoard && (
                             <ResetLayoutButton onClick={openResetLayout} />
                           )}
-                          {mayChangeEditPolicy && (
+                          {mayChangeEditPolicy && !isPuzzleBoard && (
                             <LockLayoutButtons
                               boardId={boardId}
                               onRefused={reportRefusal}
@@ -3724,6 +3736,7 @@ const CanvasInner = ({
                     </Panel>
                   )}
                   {sidePanel === "hidden" &&
+                    !isPuzzleBoard &&
                     !readOnly &&
                     !draft &&
                     !openThreadData && (

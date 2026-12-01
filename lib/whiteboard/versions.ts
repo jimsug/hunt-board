@@ -136,12 +136,16 @@ export interface PrunableVersion {
 // kept; before that, the first version in each UTC hour. Once the hunt is
 // archived, or the board has had no new version for VERSION_IDLE_MS, only the
 // newest VERSION_KEEP_AFTER_HUNT are kept. Resets and restores survive the
-// thinning. Then, newest first, everything past MAX_VERSION_BYTES_PER_BOARD
-// goes, resets and restores included, apart from the newest version.
+// thinning. Then, newest first, everything past the board's cap
+// (MAX_VERSION_BYTES_PER_BOARD unless given; see versionCapOf) goes, resets
+// and restores included, apart from the newest version.
 export function versionsToPrune(
   versions: PrunableVersion[],
   now: Date,
-  { archived }: { archived: boolean },
+  {
+    archived,
+    cap = MAX_VERSION_BYTES_PER_BOARD,
+  }: { archived: boolean; cap?: number },
 ): string[] {
   const sorted = versions.toSorted(
     (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
@@ -177,10 +181,7 @@ export function versionsToPrune(
   let full = false;
   sorted.forEach((v) => {
     if (!keep.has(v._id)) return;
-    if (
-      v !== newest &&
-      (full || total + v.size > MAX_VERSION_BYTES_PER_BOARD)
-    ) {
+    if (v !== newest && (full || total + v.size > cap)) {
       full = true;
       keep.delete(v._id);
       return;

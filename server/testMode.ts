@@ -85,6 +85,8 @@ const FixtureBody = z.discriminatedUnion("op", [
   }),
   // The board's history, afresh
   z.strictObject({ op: z.literal("clearVersions"), boardId: z.string() }),
+  // A puzzle's own board, as Jolly Roger asks for one
+  z.strictObject({ op: z.literal("puzzleBoard"), puzzleId: z.string() }),
   // Whether there's an image bucket, as the environment would say
   // One of the hunt's people, as the people feed brings them
   z.strictObject({
@@ -393,6 +395,13 @@ export function createTestHandler({ config, huntId }: TestModeOptions) {
                 board: fixture.boardId,
               });
               return json(200, {});
+            case "puzzleBoard":
+              return json(200, {
+                boardId: await ensureBoard({
+                  hunt: huntId,
+                  puzzle: fixture.puzzleId,
+                }),
+              });
             case "person":
               setPerson(
                 huntId,
