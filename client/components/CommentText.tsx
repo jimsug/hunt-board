@@ -4,8 +4,10 @@ import { Link } from "client/compat/router";
 import ChatMarkdown from "client/components/ChatMarkdown";
 import { Puzzles, useTracker } from "client/store";
 import type { BoardCommentContentType } from "lib/models/BoardComments";
+import nodeIsImage from "lib/nodeIsImage";
 import nodeIsMention from "lib/nodeIsMention";
 import nodeIsPuzzle from "lib/nodeIsPuzzle";
+import nodeIsRoleMention from "lib/nodeIsRoleMention";
 import type { Solvedness } from "lib/solvedness";
 import { computeSolvedness } from "lib/solvedness";
 import { useTranslation } from "react-i18next";
@@ -70,6 +72,15 @@ const DeletedMessage = styled.div`
   font-style: italic;
 `;
 
+// An image in a comment (from Jolly Roger's chat, whose image bucket it's
+// in), no wider than the panel
+const CommentImage = styled.img`
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  margin: 4px 0;
+`;
+
 const CommentText = ({
   message,
   displayNames,
@@ -97,8 +108,16 @@ const CommentText = ({
           @{displayName ?? child.userId}
         </MentionSpan>
       );
+    } else if (nodeIsRoleMention(child)) {
+      return (
+        <MentionSpan key={i} $isSelf={false}>
+          @{child.roleId}
+        </MentionSpan>
+      );
     } else if (nodeIsPuzzle(child)) {
       return <PuzzleMention key={i} puzzleId={child.puzzleId} />;
+    } else if (nodeIsImage(child)) {
+      return <CommentImage key={i} src={child.url} alt="" />;
     } else {
       return <ChatMarkdown key={i} text={child.text} safeLinks />;
     }
