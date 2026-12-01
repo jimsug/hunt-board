@@ -1,3 +1,4 @@
+import { sendCommentWrite } from "client/commentWrites";
 import { reactToBoardComment } from "client/methods";
 import { reactionEmoji } from "lib/isReaction";
 import type { BoardCommentType } from "lib/models/BoardComments";
@@ -155,8 +156,9 @@ const CommentReactions = ({
     (emoji: string) => {
       const mine = reactionsByEmoji.get(emoji)?.has(selfUserId) ?? false;
       setCallsInFlight((count) => count + 1);
-      void reactToBoardComment
-        .callPromise({ messageId, emoji, on: !mine })
+      void sendCommentWrite(() =>
+        reactToBoardComment.callPromise({ messageId, emoji, on: !mine }),
+      )
         .catch((error: unknown) => onError(error))
         .finally(() => setCallsInFlight((count) => count - 1));
     },

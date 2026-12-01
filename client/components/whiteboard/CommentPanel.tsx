@@ -1,6 +1,7 @@
 import { faFaceSmile } from "@fortawesome/free-solid-svg-icons/faFaceSmile";
 import { faXmark } from "@fortawesome/free-solid-svg-icons/faXmark";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { failedUnreachable, sendCommentWrite } from "client/commentWrites";
 import { Meteor } from "client/compat/meteor";
 import Avatar from "client/components/Avatar";
 import CommentReactions from "client/components/CommentReactions";
@@ -14,6 +15,7 @@ import {
   setBoardCommentResolved,
 } from "client/methods";
 import { Users, useTracker, welcome } from "client/store";
+import { Random } from "lib/compat/random";
 import type {
   BoardCommentAnchorType,
   BoardCommentType,
@@ -329,48 +331,48 @@ const CommentPanel = ({
     [onError],
   );
 
+  // A comment that couldn't reach Jolly Roger after its tries keeps its id,
+  // so trying the same text again finds it if it did land after all
+  const unsent = useRef<{ text: string; id: string } | undefined>(undefined);
+  const [offerRetry, setOfferRetry] = useState(false);
+
   // A refused comment or reply goes back in the composer, and a new comment
   // stays open until the server has it.
   const onSend = useCallback(
     (text: string, onRefused: () => void) => {
-      if (draft) {
-        const sentAt = new Date();
-        postBoardComment.call(
-          {
-            text,
-            anchor: { node: draft.node, x: draft.x, y: draft.y },
-          },
-          (error) => {
-            if (error) {
-              onError(error);
-              onRefused();
-            } else if (mounted.current) {
-              onDraftSent(sentAt);
-            }
-          },
-        );
-        return;
-      }
-      if (thread) {
-        postBoardComment.call({ text, parentId: thread.root._id }, (error) => {
-          if (!error) return;
+      if (!draft && !thread) return;
+      const id =
+        unsent.current?.text === text ? unsent.current.id : Random.id();
+      const sentAt = new Date();
+      const args = draft
+        ? { id, text, anchor: { node: draft.node, x: draft.x, y: draft.y } }
+        : { id, text, parentId: thread!.root._id };
+      sendCommentWrite(() => postBoardComment.callPromise(args)).then(
+        () => {
+          unsent.current = undefined;
+          if (mounted.current) setOfferRetry(false);
+          if (draft && mounted.current) onDraftSent(sentAt);
+        },
+        (error: Meteor.Error) => {
+          const retry = failedUnreachable(error);
+          unsent.current = retry ? { text, id } : undefined;
+          if (mounted.current) setOfferRetry(retry);
           onError(error);
           onRefused();
-        });
-      }
+        },
+      );
     },
     [draft, thread, onDraftSent, onError],
   );
 
   const toggleResolved = useCallback(() => {
     if (!thread) return;
-    setBoardCommentResolved.call(
-      {
+    sendCommentWrite(() =>
+      setBoardCommentResolved.callPromise({
         messageId: thread.root._id,
         resolved: !thread.resolved,
-      },
-      reportError,
-    );
+      }),
+    ).catch(reportError);
   }, [thread, reportError]);
 
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -379,7 +381,9 @@ const CommentPanel = ({
   const remove = useCallback(() => {
     if (!thread) return;
     setConfirmingDelete(false);
-    deleteBoardComment.call({ messageId: thread.root._id }, reportError);
+    sendCommentWrite(() =>
+      deleteBoardComment.callPromise({ messageId: thread.root._id }),
+    ).catch(reportError);
     onDeleted();
   }, [thread, onDeleted, reportError]);
 
@@ -510,6 +514,7 @@ const CommentPanel = ({
             autoFocus={composerFocusPending.current}
             compact={compact}
             disabled={!canComment}
+            retry={offerRetry}
             onSend={onSend}
             onHasTextChange={setComposerHasText}
           />
