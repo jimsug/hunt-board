@@ -1,6 +1,8 @@
 export type GuessState = keyof Theme["colors"]["guess"];
 export type SolvednessState = keyof Theme["colors"]["solvedness"];
 
+import type { ThemeConfig } from "react-select";
+
 export interface Theme {
   basicMode: string;
   colors: {
@@ -135,6 +137,7 @@ export interface Theme {
     // Five steps from "no activity" to "most activity"
     contributionsGraph: readonly [string, string, string, string, string];
   };
+  reactSelectTheme: ThemeConfig;
 }
 
 export const lightTheme: Theme = {
@@ -255,6 +258,35 @@ export const lightTheme: Theme = {
     },
     contributionsGraph: ["#ebedf0", "#c6e48b", "#7bc96f", "#239a3b", "#196127"],
   },
+  reactSelectTheme: {
+    borderRadius: 4,
+    colors: {
+      primary: "#2684FF",
+      primary75: "#4C9AFF",
+      primary50: "#B2D4FF",
+      primary25: "#DEEBFF",
+
+      danger: "#DE350B",
+      dangerLight: "#FFBDAD",
+
+      neutral0: "hsl(0, 0%, 100%)",
+      neutral5: "hsl(0, 0%, 95%)",
+      neutral10: "hsl(0, 0%, 90%)",
+      neutral20: "hsl(0, 0%, 80%)",
+      neutral30: "hsl(0, 0%, 70%)",
+      neutral40: "hsl(0, 0%, 60%)",
+      neutral50: "hsl(0, 0%, 50%)",
+      neutral60: "hsl(0, 0%, 40%)",
+      neutral70: "hsl(0, 0%, 30%)",
+      neutral80: "hsl(0, 0%, 20%)",
+      neutral90: "hsl(0, 0%, 10%)",
+    },
+    spacing: {
+      baseUnit: 4,
+      controlHeight: 38,
+      menuGutter: 8,
+    },
+  },
 };
 
 export const darkTheme: Theme = {
@@ -374,5 +406,34 @@ export const darkTheme: Theme = {
       solved: "#51cf66",
     },
     contributionsGraph: ["#22272e", "#004225", "#006d32", "#30a14e", "#39d353"],
+  },
+  reactSelectTheme: {
+    borderRadius: 4,
+    colors: {
+      primary25: "#2684FF",
+      primary50: "#4C9AFF",
+      primary75: "#B2D4FF",
+      primary: "#DEEBFF",
+
+      dangerLight: "#DE350B",
+      danger: "#FFBDAD",
+
+      neutral90: "hsl(0, 0%, 100%)",
+      neutral80: "hsl(0, 0%, 95%)",
+      neutral70: "hsl(0, 0%, 90%)",
+      neutral60: "hsl(0, 0%, 80%)",
+      neutral50: "hsl(0, 0%, 70%)",
+      neutral40: "hsl(0, 0%, 60%)",
+      neutral30: "hsl(0, 0%, 50%)",
+      neutral20: "hsl(0, 0%, 40%)",
+      neutral10: "hsl(0, 0%, 30%)",
+      neutral5: "hsl(0, 0%, 20%)",
+      neutral0: "hsl(0, 0%, 10%)",
+    },
+    spacing: {
+      baseUnit: 4,
+      controlHeight: 38,
+      menuGutter: 8,
+    },
   },
 };

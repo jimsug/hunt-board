@@ -1,18 +1,28 @@
 import { faUserLock } from "@fortawesome/free-solid-svg-icons/faUserLock";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import Loading from "client/components/Loading";
+import indexedDisplayNames from "client/indexedDisplayNames";
 import { setWhiteboardEditPolicy } from "client/methods";
+import { useTracker } from "client/store";
 import type { WhiteboardEditPolicy } from "lib/models/Whiteboards";
 import { WhiteboardEditPolicies } from "lib/models/Whiteboards";
-import React, { useCallback, useId, useState } from "react";
+import React, { Suspense, useCallback, useId, useMemo, useState } from "react";
 import Alert from "react-bootstrap/Alert";
 import Button from "react-bootstrap/Button";
 import FormCheck from "react-bootstrap/FormCheck";
-import FormControl from "react-bootstrap/FormControl";
 import FormGroup from "react-bootstrap/FormGroup";
 import FormLabel from "react-bootstrap/FormLabel";
 import FormText from "react-bootstrap/FormText";
 import Modal from "react-bootstrap/Modal";
 import { useTranslation } from "react-i18next";
+import type { MultiValue } from "react-select";
+import { useTheme } from "styled-components";
+
+// Casting away the React.lazy because otherwise we lose access to the generic
+// parameter
+const Select = React.lazy(
+  () => import("react-select"),
+) as typeof import("react-select").default;
 
 // What each policy is called, in the dialog and on its toolbar button.
 function useEditPolicyLabels(): Record<WhiteboardEditPolicy, string> {
@@ -59,6 +69,11 @@ export const EditPolicyButton = ({
   );
 };
 
+interface PersonOption {
+  value: string;
+  label: string;
+}
+
 const PolicyChoice = ({
   id,
   name,
@@ -90,13 +105,8 @@ const PolicyChoice = ({
   );
 };
 
-// The editors as typed: one id per line, or separated by spaces or commas.
-const parseEditors = (text: string) =>
-  text.split(/[\s,]+/).filter((id) => id.length > 0);
-
 // Chooses who may edit the board. Starts from the board as it is when
-// opened. The service knows nobody's name but those on the board, so the
-// people who may edit are a list of Jolly Roger user ids for now.
+// opened. The people to pick from are the hunt's, as the feed brings them.
 const EditPolicyModal = ({
   boardId,
   initialPolicy,
@@ -109,15 +119,37 @@ const EditPolicyModal = ({
   onHide: () => void;
 }) => {
   const { t } = useTranslation();
+  const theme = useTheme();
   const idPrefix = useId();
   const [policy, setPolicy] = useState<WhiteboardEditPolicy>(initialPolicy);
-  const [editorsText, setEditorsText] = useState(initialEditors.join("\n"));
+  const [editors, setEditors] = useState<string[]>(initialEditors);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
+  const namesLoading = false;
+  const displayNames = useTracker(() => indexedDisplayNames(), []);
+
+  const options: PersonOption[] = useMemo(
+    () =>
+      [...displayNames]
+        .map(([value, label]) => ({ value, label }))
+        .toSorted((a, b) => a.label.localeCompare(b.label)),
+    [displayNames],
+  );
+  // Anyone listed without a name has left the hunt, once the names are in.
+  const unnamed = namesLoading
+    ? `${t("common.loading", "Loading")}…`
+    : t("whiteboard.editPolicy.departed", "Someone no longer in the hunt");
+  const selected: PersonOption[] = useMemo(
+    () =>
+      editors.map((id) => ({
+        value: id,
+        label: displayNames.get(id) ?? unnamed,
+      })),
+    [editors, displayNames, unnamed],
+  );
   const onEditorsChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) =>
-      setEditorsText(event.target.value),
+    (value: MultiValue<PersonOption>) => setEditors(value.map((o) => o.value)),
     [],
   );
 
@@ -125,7 +157,7 @@ const EditPolicyModal = ({
     setSaving(true);
     setError(undefined);
     setWhiteboardEditPolicy.call(
-      { boardId, editPolicy: policy, editors: parseEditors(editorsText) },
+      { boardId, editPolicy: policy, editors },
       (err) => {
         setSaving(false);
         if (err) {
@@ -135,7 +167,7 @@ const EditPolicyModal = ({
         }
       },
     );
-  }, [boardId, policy, editorsText, onHide]);
+  }, [boardId, policy, editors, onHide]);
 
   const labels = useEditPolicyLabels();
   const pickerId = `${idPrefix}-editors`;
@@ -178,18 +210,22 @@ const EditPolicyModal = ({
           <FormLabel htmlFor={pickerId}>
             {t("whiteboard.editPolicy.pickPeople", "People who can edit")}
           </FormLabel>
-          <FormControl
-            id={pickerId}
-            as="textarea"
-            rows={4}
-            value={editorsText}
-            disabled={saving || policy !== "operatorsAndEditors"}
-            onChange={onEditorsChange}
-          />
+          <Suspense fallback={<Loading inline />}>
+            <Select
+              inputId={pickerId}
+              isMulti
+              isLoading={namesLoading}
+              isDisabled={saving || policy !== "operatorsAndEditors"}
+              options={options}
+              value={selected}
+              onChange={onEditorsChange}
+              theme={theme.reactSelectTheme}
+            />
+          </Suspense>
           <FormText>
             {t(
-              "whiteboard.editPolicy.pickPeopleByIdHelp",
-              "Their Jolly Roger user ids, one per line. Used when the board is set to operators and people they choose.",
+              "whiteboard.editPolicy.pickPeopleHelp",
+              "Used when the board is set to operators and people they choose.",
             )}
           </FormText>
         </FormGroup>

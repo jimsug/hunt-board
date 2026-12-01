@@ -1,11 +1,14 @@
 import { faAngleDoubleUp } from "@fortawesome/free-solid-svg-icons/faAngleDoubleUp";
 import { faAngleDown } from "@fortawesome/free-solid-svg-icons/faAngleDown";
+import { faEye } from "@fortawesome/free-solid-svg-icons/faEye";
 import { faLock } from "@fortawesome/free-solid-svg-icons/faLock";
+import { faPhone } from "@fortawesome/free-solid-svg-icons/faPhone";
 import { faStar } from "@fortawesome/free-solid-svg-icons/faStar";
 import { faUpRightFromSquare } from "@fortawesome/free-solid-svg-icons/faUpRightFromSquare";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import type { Node, NodeProps } from "@xyflow/react";
 import { Link } from "client/compat/router";
+import AvatarStack from "client/components/AvatarStack";
 import PuzzleAnswer from "client/components/PuzzleAnswer";
 import PuzzleAnswers from "client/components/PuzzleAnswers";
 import {
@@ -14,9 +17,17 @@ import {
 } from "client/components/tagColors";
 import useTagSynonyms from "client/hooks/useTagSynonyms";
 import useWhiteboardDetail from "client/hooks/useWhiteboardDetail";
-import { Puzzles, Tags, useTracker } from "client/store";
+import {
+  Hunts,
+  Puzzles,
+  PuzzleViewers,
+  Tags,
+  Users,
+  useTracker,
+} from "client/store";
 import type { WhiteboardNodeType } from "lib/models/WhiteboardNodes";
 import { puzzleStatusFromTags } from "lib/puzzleTagStatus";
+import { puzzleViewerPeople } from "lib/puzzleViewers";
 import type { Solvedness } from "lib/solvedness";
 import { computeSolvedness } from "lib/solvedness";
 import { isLocationTag } from "lib/tagNames";
@@ -204,12 +215,62 @@ const Far = styled.div`
   overflow-wrap: anywhere;
 `;
 
+const PeopleRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: auto;
+  font-size: 11px;
+  color: ${({ theme }) => theme.colors.textSecondary};
+`;
+
+const PeopleGroup = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+`;
+
+// Who's on the puzzle's call and who has it open, as its puzzle list row
+// shows them (the server works it out from Jolly Roger's presence)
+const People = ({ puzzleId }: { puzzleId: string }) => {
+  const { callers: callerUsers, viewers: viewerUsers } = useTracker(
+    () =>
+      puzzleViewerPeople(PuzzleViewers.findOne(puzzleId), (id) =>
+        Users.findOne(id),
+      ),
+    [puzzleId],
+  );
+
+  if (callerUsers.length === 0 && viewerUsers.length === 0) return null;
+  return (
+    <PeopleRow>
+      {callerUsers.length > 0 && (
+        <PeopleGroup>
+          <FontAwesomeIcon icon={faPhone} />
+          <AvatarStack users={callerUsers} size={18} />
+        </PeopleGroup>
+      )}
+      {viewerUsers.length > 0 && (
+        <PeopleGroup>
+          <FontAwesomeIcon icon={faEye} />
+          <AvatarStack users={viewerUsers} size={18} />
+        </PeopleGroup>
+      )}
+    </PeopleRow>
+  );
+};
+
 const PuzzleCardNode = ({ data, selected }: NodeProps<PuzzleCardNodeType>) => {
   const detail = useWhiteboardDetail();
   const { t } = useTranslation();
   const puzzle = useTracker(
     () => Puzzles.findOne(data.doc.puzzle),
     [data.doc.puzzle],
+  );
+  const huntId = puzzle?.hunt;
+  const hunt = useTracker(
+    () => (huntId ? Hunts.findOne(huntId) : undefined),
+    [huntId],
   );
   // The same tags make a meta, a priority or a stuck flag as in the puzzle
   // list.
@@ -239,7 +300,7 @@ const PuzzleCardNode = ({ data, selected }: NodeProps<PuzzleCardNodeType>) => {
   const lowPriority = t("puzzleList.lowPriority", "Low priority");
   const stuck = t("puzzleList.stuck", "Stuck");
   const solvedness = computeSolvedness(puzzle);
-  const locked = !!puzzle.locked;
+  const locked = !!puzzle.locked && !!hunt?.allowUnlockablePuzzles;
   const answers =
     puzzle.answers.length > 0 ? (
       <PuzzleAnswers answers={puzzle.answers} />
@@ -280,7 +341,7 @@ const PuzzleCardNode = ({ data, selected }: NodeProps<PuzzleCardNodeType>) => {
               puzzleId={puzzle._id}
               huntId={puzzle.hunt}
               boardId={data.doc.board}
-              showLocks
+              showLocks={!!hunt?.allowUnlockablePuzzles}
             />
           )}
           {status.chips.length > 0 && (
@@ -327,8 +388,8 @@ const PuzzleCardNode = ({ data, selected }: NodeProps<PuzzleCardNodeType>) => {
         </TopRow>
         <Title>{puzzle.title}</Title>
         {locked ? (
-          <LockedSummary>
-            {t("whiteboard.feeders.locked", "Locked")}
+          <LockedSummary title={puzzle.lockedSummary}>
+            {puzzle.lockedSummary ?? t("whiteboard.feeders.locked", "Locked")}
           </LockedSummary>
         ) : (
           <AnswerRow>
@@ -340,6 +401,9 @@ const PuzzleCardNode = ({ data, selected }: NodeProps<PuzzleCardNodeType>) => {
               </Count>
             )}
           </AnswerRow>
+        )}
+        {solvedness === "unsolved" && !locked && (
+          <People puzzleId={puzzle._id} />
         )}
       </Full>
     );

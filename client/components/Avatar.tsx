@@ -1,9 +1,64 @@
-import React from "react";
+import { getCustomAvatarUrl } from "client/avatarUtils";
+import { ServiceSettings, Users, useTracker } from "client/store";
+import { getAvatarCdnUrl } from "lib/discord";
+import type { DiscordAccountType } from "lib/models/DiscordAccount";
+import React, { useCallback, useState } from "react";
 import styled, { css } from "styled-components";
 
-// Jolly Roger's Avatar without its Discord pictures: the service knows
-// people by id and name only, so everyone gets their initial in their
-// colour.
+// Jolly Roger's Avatar. Where a caller passes no Discord account or custom
+// avatar, they're looked up by id among the hunt's people the feed brought,
+// so the callers can stay as they were (an id and a name).
+
+const AvatarImg = styled.img`
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+`;
+
+const CustomAvatarInner = ({
+  displayName,
+  url,
+  fallback,
+}: {
+  displayName?: string;
+  url: string;
+  fallback: React.ReactNode;
+}) => {
+  const [failed, setFailed] = React.useState(false);
+  const onError = React.useCallback(() => setFailed(true), []);
+
+  if (failed) {
+    return fallback;
+  }
+
+  const alt = `${displayName ?? "Anonymous user"}'s avatar`;
+  return <AvatarImg alt={alt} src={url} onError={onError} />;
+};
+
+const DiscordAvatarInner = ({
+  size,
+  displayName,
+  discordAccount,
+  onError,
+}: {
+  size: number;
+  displayName?: string;
+  discordAccount: DiscordAccountType;
+  onError: () => void;
+}) => {
+  const urls = Array.from({ length: 3 }, (_, i) =>
+    getAvatarCdnUrl(discordAccount, (i + 1) * size),
+  );
+  if (urls.some((url) => !url)) {
+    return null;
+  }
+  const srcSet = urls.map((url, i) => `${url} ${i + 1}x`).join(", ");
+  const alt = `${displayName ?? "Anonymous user"}'s Discord avatar`;
+  return (
+    <AvatarImg alt={alt} src={urls[0]} srcSet={srcSet} onError={onError} />
+  );
+};
 
 const AvatarInitial = styled.div`
   width: 100%;
@@ -95,6 +150,8 @@ const Avatar = React.memo(
     inline,
     _id,
     displayName,
+    discordAccount: givenDiscordAccount,
+    customAvatar: givenCustomAvatar,
     className,
     isSelf = false,
     rounded = false,
@@ -103,11 +160,51 @@ const Avatar = React.memo(
     inline?: boolean;
     _id?: string; // hashed to produce a globally consistant background color for the fallback avatar
     displayName?: string;
+    discordAccount?: DiscordAccountType;
+    customAvatar?: string;
     className?: string;
     isSelf?: boolean;
     rounded?: boolean;
   }) => {
-    const content = <DefaultAvatarInner _id={_id} displayName={displayName} />;
+    const { discordAccount, customAvatar, urlPrefix } = useTracker(() => {
+      const user = _id ? Users.findOne(_id) : undefined;
+      return {
+        discordAccount: givenDiscordAccount ?? user?.discordAccount,
+        customAvatar: givenCustomAvatar ?? user?.customAvatar,
+        urlPrefix: ServiceSettings.findOne("service")?.avatarUrlPrefix,
+      };
+    }, [_id, givenDiscordAccount, givenCustomAvatar]);
+    const customAvatarUrl = getCustomAvatarUrl(urlPrefix, _id, customAvatar);
+
+    // A Discord avatar that fails to load (the CDN URL has gone stale) falls
+    // back to the initial
+    const [imageFailed, setImageFailed] = useState(false);
+    const onImageError = useCallback(() => {
+      setImageFailed(true);
+    }, []);
+    const defaultContent =
+      discordAccount && getAvatarCdnUrl(discordAccount) && !imageFailed ? (
+        <DiscordAvatarInner
+          size={size}
+          displayName={displayName}
+          discordAccount={discordAccount}
+          onError={onImageError}
+        />
+      ) : (
+        <DefaultAvatarInner _id={_id} displayName={displayName} />
+      );
+
+    const content = customAvatarUrl ? (
+      <CustomAvatarInner
+        key={customAvatarUrl}
+        displayName={displayName}
+        url={customAvatarUrl}
+        fallback={defaultContent}
+      />
+    ) : (
+      defaultContent
+    );
+
     return (
       <AvatarContainer
         className={className}
