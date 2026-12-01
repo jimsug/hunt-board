@@ -10,6 +10,12 @@ import { startService } from "../../server/app";
 import type { Feed } from "../../server/feed";
 import { startFeed } from "../../server/feed";
 import {
+  huntInfoOf,
+  peopleOf,
+  puzzleViewersOf,
+  viewersSettled,
+} from "../../server/huntData";
+import {
   deferredSyncsDone,
   deleteBoard,
   ensureBoard,
@@ -77,6 +83,7 @@ describe.skipIf(!JR_URL)("feed from Jolly Roger", () => {
   const puzzleThree = Random.id();
   const puzzleLate = Random.id();
   const puzzleWhileAway = Random.id();
+  const memberId = Random.id();
 
   const stamp = () => {
     const now = new Date();
@@ -125,6 +132,15 @@ describe.skipIf(!JR_URL)("feed from Jolly Roger", () => {
       },
       hunts: [hunt],
       displayName: "Hunt board",
+      serviceAccount: true,
+    });
+    await db.collection<JrDocument>("users").insertOne({
+      _id: memberId,
+      createdAt: new Date(),
+      emails: [{ address: `member-${memberId}@example.test`, verified: true }],
+      services: {},
+      hunts: [hunt],
+      displayName: "Feed test member",
     });
     await db.collection<JrDocument>("jr_hunts").insertOne({
       _id: hunt,
@@ -159,7 +175,10 @@ describe.skipIf(!JR_URL)("feed from Jolly Roger", () => {
     await feed?.stop();
     if (jr) {
       const db = jr.db();
-      await db.collection<JrDocument>("users").deleteOne({ _id: userId });
+      await db
+        .collection<JrDocument>("users")
+        .deleteMany({ _id: { $in: [userId, memberId] } });
+      await db.collection<JrDocument>("jr_userstatuses").deleteMany({ hunt });
       await db.collection<JrDocument>("jr_hunts").deleteOne({ _id: hunt });
       await db.collection<JrDocument>("jr_tags").deleteMany({ hunt });
       await db.collection<JrDocument>("jr_puzzles").deleteMany({ hunt });
@@ -293,6 +312,36 @@ describe.skipIf(!JR_URL)("feed from Jolly Roger", () => {
       assert.equal(
         (await cardOf(puzzleWhileAway))?.parent,
         (await frameOf(groupA))?._id,
+      );
+    }, WAIT_MS);
+  });
+
+  it("brings the hunt's people, the hunt, and who's on its puzzles", async () => {
+    await waitForAssertion(() => {
+      assert.deepEqual(peopleOf(hunt), [
+        { _id: memberId, displayName: "Feed test member" },
+      ]);
+      assert.equal(huntInfoOf(hunt)?.name, "Feed test hunt");
+      assert.isFalse(huntInfoOf(hunt)?.allowUnlockablePuzzles);
+    }, WAIT_MS);
+
+    // Opening a puzzle's chat leaves a status, which makes them a viewer
+    const now = new Date();
+    await jr.db().collection<JrDocument>("jr_userstatuses").insertOne({
+      _id: Random.id(),
+      user: memberId,
+      type: "puzzleStatus",
+      status: "chat",
+      hunt,
+      puzzle: puzzleOne,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await waitForAssertion(async () => {
+      await viewersSettled();
+      assert.deepEqual(
+        puzzleViewersOf(hunt).find((v) => v._id === puzzleOne)?.passiveViewers,
+        [memberId],
       );
     }, WAIT_MS);
   });
