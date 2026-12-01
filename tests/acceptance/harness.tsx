@@ -133,6 +133,13 @@ export const fillInkOnBoard = (boardId: string, spare: number) =>
 export const clearVersionsOf = (boardId: string) =>
   fixture({ op: "clearVersions", boardId });
 
+// Fills the hunt's board to a real hunt's size (see testMode.ts)
+export const seedHuntSizedBoard = () =>
+  post<{ boardId: string; firstFrame: { x: number; y: number } }>(
+    "/test/fixture",
+    { op: "huntSizedBoard" },
+  );
+
 // One of the hunt's people, as Jolly Roger's people feed brings them
 export const setHuntPerson = (userId: string, displayName?: string) =>
   fixture({ op: "person", userId, displayName });
