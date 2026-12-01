@@ -1,16 +1,19 @@
 import type { BoardCommentContentType } from "./models/BoardComments";
+import nodeIsImage from "./nodeIsImage";
 import nodeIsMention from "./nodeIsMention";
 import nodeIsPuzzle from "./nodeIsPuzzle";
+import nodeIsRoleMention from "./nodeIsRoleMention";
 import nodeIsText from "./nodeIsText";
 
 // How a comment flattens: where mentioned names and linked titles come from
 // (anything they can't find reads as ???), whether mentions are padded with
-// a space either side, what a puzzle link becomes, and what goes between
-// nodes.
+// a space either side, what an image and a puzzle link become, and what goes
+// between nodes.
 type FlattenOptions = {
   displayName: (userId: string) => string | undefined;
   puzzleTitle: (puzzleId: string) => string | undefined;
   spacedMentions: boolean;
+  image: string;
   puzzleLink: (title: string) => string;
   separator: string;
 };
@@ -21,6 +24,7 @@ function flatten(
     displayName,
     puzzleTitle,
     spacedMentions,
+    image,
     puzzleLink,
     separator,
   }: FlattenOptions,
@@ -35,8 +39,14 @@ function flatten(
       if (nodeIsMention(child)) {
         return mention(displayName(child.userId) ?? "???");
       }
+      if (nodeIsRoleMention(child)) {
+        return mention(child.roleId);
+      }
       if (nodeIsPuzzle(child)) {
         return puzzleLink(puzzleTitle(child.puzzleId) ?? "???");
+      }
+      if (nodeIsImage(child)) {
+        return image;
       }
       child satisfies never;
       return "";
@@ -44,9 +54,9 @@ function flatten(
     .join(separator);
 }
 
-// Flattens a comment to one line of text for places that can't render it
-// (the Comments panel's rows). Mentions and puzzle links are shown by name
-// when the caller can resolve them.
+// Flattens a message to one line of text for places that can't render it
+// (the ticker toasts shown while chat is minimised). Mentions and puzzle
+// links are shown by name when the caller can resolve them.
 export default function chatMessagePlainText(
   content: BoardCommentContentType,
   displayNames?: Map<string, string>,
@@ -56,6 +66,7 @@ export default function chatMessagePlainText(
     displayName: (userId) => displayNames?.get(userId),
     puzzleTitle: (puzzleId) => puzzleTitles?.get(puzzleId),
     spacedMentions: false,
+    image: "🖼",
     puzzleLink: (title) => `[${title}]`,
     separator: "",
   });

@@ -43,6 +43,7 @@ import ignoringDuplicateKeyErrors, {
 } from "./ignoringDuplicateKeyErrors";
 import Logger from "./logger";
 import WhiteboardVersionChunks from "./models/WhiteboardVersionChunks";
+import { pinsChanged } from "./pinSync";
 import currentTagSynonyms from "./tagSynonyms";
 import { detachComments, reattachComments } from "./whiteboardComments";
 import withLock, { renewEvery } from "./withLock";
@@ -455,10 +456,26 @@ async function moveOntoCard(board: WhiteboardType, from: string, to: string) {
     { multi: true },
   );
   // The comment predicate lets Mongo use the partial {board, comment.node}
-  // index.
+  // index. A pin on the card follows it to the replacement's puzzle.
+  const moved = await BoardComments.find(
+    {
+      board: board._id,
+      comment: { $exists: true },
+      $or: [{ "comment.node": from }, { "comment.detachedFrom": from }],
+    },
+    { projection: { _id: 1 } },
+  ).fetchAsync();
+  const card = await WhiteboardNodes.findOneAsync(to, {
+    projection: { puzzle: 1 },
+  });
   await BoardComments.updateAsync(
     { board: board._id, comment: { $exists: true }, "comment.node": from },
-    { $set: { "comment.node": to } },
+    {
+      $set: {
+        "comment.node": to,
+        ...(card?.puzzle ? { "comment.puzzle": card.puzzle } : {}),
+      },
+    },
     { multi: true },
   );
   await BoardComments.updateAsync(
@@ -469,6 +486,10 @@ async function moveOntoCard(board: WhiteboardType, from: string, to: string) {
     },
     { $set: { "comment.detachedFrom": to } },
     { multi: true },
+  );
+  await pinsChanged(
+    board._id,
+    moved.map((message) => message._id),
   );
 }
 
@@ -518,6 +539,26 @@ async function handOverCard(
     await moveOntoCard(board, theirs._id, placed?._id ?? card._id);
   }
   if (!handedOver) return false;
+  // Pins on the card are now on the replacement's card
+  const pinned = await BoardComments.find(
+    { board: board._id, comment: { $exists: true }, "comment.node": card._id },
+    { projection: { _id: 1 } },
+  ).fetchAsync();
+  if (pinned.length > 0) {
+    await BoardComments.updateAsync(
+      {
+        board: board._id,
+        comment: { $exists: true },
+        "comment.node": card._id,
+      },
+      { $set: { "comment.puzzle": replacement._id } },
+      { multi: true },
+    );
+    await pinsChanged(
+      board._id,
+      pinned.map((message) => message._id),
+    );
+  }
   await WhiteboardEdges.removeAsync({
     board: board._id,
     auto: true,
@@ -880,6 +921,16 @@ export async function ensureBoard(
         return boardId;
       });
     },
+  );
+}
+
+// Records a hunt board's chat puzzle in Jolly Roger, given when Jolly Roger
+// asks for the board (again, for a board made before boards had one). The
+// comment feed follows that puzzle's chat.
+export async function setBoardChatPuzzle(boardId: string, chatPuzzle: string) {
+  await Whiteboards.updateAsync(
+    { _id: boardId, chatPuzzle: { $ne: chatPuzzle } },
+    { $set: { chatPuzzle } },
   );
 }
 

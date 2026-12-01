@@ -1,12 +1,18 @@
 import { z } from "zod";
-import { allowedEmptyString, foreignKey } from "../typedModel/customTypes";
+import {
+  allowedEmptyString,
+  foreignKey,
+  nonEmptyString,
+} from "../typedModel/customTypes";
 import type { ModelType } from "../typedModel/Model";
 import SoftDeletedModel from "../typedModel/SoftDeletedModel";
 import withCommon from "../typedModel/withCommon";
 
-// A board's comments, replies and reactions, which in Jolly Roger were chat
-// messages on the board's hidden puzzle. The fields keep chat's names, so
-// the comment code reads the same here.
+// A board's comments, replies and reactions: with the feed on, a copy of the
+// chat messages in Jolly Roger that make up the board's comment threads (in
+// the board's chat puzzle), which is where they live; without it, the
+// service's own. The fields keep chat's names, so the comment code reads the
+// same either way.
 
 const UserMentionBlock = z.object({
   type: z.literal("mention"),
@@ -27,7 +33,27 @@ const TextBlock = z.object({
 });
 export type BoardCommentTextNodeType = z.infer<typeof TextBlock>;
 
-const ContentNode = z.union([UserMentionBlock, PuzzleBlock, TextBlock]);
+// A mention of the hunt's operators, and an image, as Jolly Roger's chat has
+// them
+const RoleMentionBlock = z.object({
+  type: z.literal("role-mention"),
+  roleId: z.literal("operator"),
+});
+export type BoardCommentRoleMentionNodeType = z.infer<typeof RoleMentionBlock>;
+
+const ImageBlock = z.object({
+  type: z.literal("image"),
+  url: nonEmptyString,
+});
+export type BoardCommentImageNodeType = z.infer<typeof ImageBlock>;
+
+const ContentNode = z.union([
+  UserMentionBlock,
+  RoleMentionBlock,
+  PuzzleBlock,
+  ImageBlock,
+  TextBlock,
+]);
 export type BoardCommentContentNodeType = z.infer<typeof ContentNode>;
 
 export const BoardCommentContent = z.object({
@@ -52,6 +78,9 @@ const CommentAnchor = z.object({
   detachedFrom: foreignKey.optional(),
   x: z.number(),
   y: z.number(),
+  // The puzzle of the card the pin is on, so Jolly Roger can tell that
+  // puzzle's people (it doesn't know the board's nodes)
+  puzzle: foreignKey.optional(),
   resolvedAt: z.date().optional(),
   resolvedBy: foreignKey.optional(),
 });

@@ -37,6 +37,8 @@ import {
 // an export that spans several calls.
 export interface CallContext {
   connection?: ExportConnection;
+  // The caller's token, for the comment calls passed on to Jolly Roger
+  token?: string;
 }
 
 type Handler<N extends MethodName> = (
@@ -72,15 +74,16 @@ const handlers: { [N in MethodName]: Handler<N> } = {
     setEditPolicy(claims, boardId, editPolicy, editors),
   setLayoutLocked: (claims, boardId, { locked }) =>
     setLayoutLocked(claims, boardId, locked),
-  "comment.post": (claims, boardId, args) => postComment(claims, boardId, args),
-  "comment.edit": (claims, boardId, { messageId, text }) =>
-    editComment(claims, boardId, messageId, text),
-  "comment.delete": (claims, boardId, { messageId }) =>
-    deleteComment(claims, boardId, messageId),
-  "comment.resolve": (claims, boardId, { messageId, resolved }) =>
-    setCommentResolved(claims, boardId, messageId, resolved),
-  "comment.react": (claims, boardId, { messageId, emoji, on }) =>
-    react(claims, boardId, messageId, emoji, on),
+  "comment.post": (claims, boardId, args, { token }) =>
+    postComment(claims, boardId, args, token),
+  "comment.edit": (claims, boardId, { messageId, text }, { token }) =>
+    editComment(claims, boardId, messageId, text, token),
+  "comment.delete": (claims, boardId, { messageId }, { token }) =>
+    deleteComment(claims, boardId, messageId, token),
+  "comment.resolve": (claims, boardId, { messageId, resolved }, { token }) =>
+    setCommentResolved(claims, boardId, messageId, resolved, token),
+  "comment.react": (claims, boardId, { messageId, emoji, on }, { token }) =>
+    react(claims, boardId, messageId, emoji, on, token),
 };
 
 export const isMethodName = (name: string): name is MethodName =>

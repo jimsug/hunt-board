@@ -156,8 +156,10 @@ export const Protocol = {
     editors: Ids,
   }),
   setLayoutLocked: z.strictObject({ locked: z.boolean() }),
-  // A new comment pinned at anchor, or a reply (at any depth) to parentId
+  // A new comment pinned at anchor, or a reply (at any depth) to parentId.
+  // id is the client's, so a retry finds the post that landed.
   "comment.post": z.strictObject({
+    id: z.string().regex(Id).optional(),
     text: atMost(MAX_COMMENT_LENGTH),
     parentId: z.string().optional(),
     anchor: CommentAnchorInput.optional(),

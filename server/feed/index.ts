@@ -1,5 +1,9 @@
+import { setCommentsViaJollyRoger } from "../commentBackend";
 import type { Config } from "../config";
+import { setJrClient } from "../jrCalls";
 import Logger from "../logger";
+import type { CommentFeeds } from "./comments";
+import { startCommentFeeds } from "./comments";
 import { DdpClient } from "./ddp";
 import type { HuntFeeds } from "./hunts";
 import { startHuntFeeds } from "./hunts";
@@ -16,6 +20,7 @@ export interface Feed {
   client: DdpClient;
   hunts: HuntFeeds;
   people: PeopleFeeds;
+  comments: CommentFeeds;
   stop(): Promise<void>;
 }
 
@@ -47,12 +52,21 @@ export function startFeed(config: Config, options: FeedOptions = {}): Feed {
   });
   const hunts = startHuntFeeds({ client });
   const people = startPeopleFeeds({ client });
+  // Comments live in Jolly Roger: calls go there over this connection, and
+  // the boards' chats come back over it
+  const comments = startCommentFeeds({ client });
+  setJrClient(client);
+  setCommentsViaJollyRoger(true);
   client.connect();
   return {
     client,
     hunts,
     people,
+    comments,
     async stop() {
+      setCommentsViaJollyRoger(false);
+      setJrClient(undefined);
+      await comments.stop();
       people.stop();
       await hunts.stop();
       client.close();

@@ -144,6 +144,7 @@ export function createWebSocketHandler({
       return;
     }
     if (ws.data.room && ws.data.member) {
+      ws.data.member.token = message.token;
       try {
         await renewClaims(
           ws.data.room,
@@ -173,6 +174,7 @@ export function createWebSocketHandler({
     const member: RoomMember = {
       id: ws.data.id,
       claims,
+      token: message.token,
       hideInk: message.hideInk ?? false,
       send: (msg) =>
         send(ws, msg.t === "welcome" ? { ...msg, ...extras } : msg),
@@ -211,6 +213,7 @@ export function createWebSocketHandler({
     const { id, name, args } = message;
     try {
       const value = await callMethod(name, member.claims, room.id, args, {
+        token: member.token,
         connection: {
           id: ws.data.id,
           onClose: (cb) => ws.data.closers.push(cb),

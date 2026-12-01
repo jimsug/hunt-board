@@ -1,6 +1,7 @@
 import type { Claims } from "lib/access";
 import { isOperator } from "lib/access";
 import { ServiceError } from "lib/compat/error";
+import { Random } from "lib/compat/random";
 import isReaction, { reactionEmoji } from "lib/isReaction";
 import type { BoardCommentContentType } from "lib/models/BoardComments";
 import BoardComments, { contentFromMessage } from "lib/models/BoardComments";
@@ -8,14 +9,41 @@ import WhiteboardNodes from "lib/models/WhiteboardNodes";
 import nodeIsText from "lib/nodeIsText";
 import type { CommentAnchorInput } from "lib/protocol";
 import { MAX_COMMENT_LENGTH, MAX_REACTION_LENGTH } from "lib/whiteboard/limits";
+import { commentsViaJollyRoger } from "./commentBackend";
+import { callJr } from "./jrCalls";
 import { assertCoordinate, UNCOMMENTABLE_TYPES } from "./whiteboardEdits";
 import { assertMayCommentOnBoard } from "./whiteboardShared";
 import withLock from "./withLock";
 
-// A board's comments: in Jolly Roger they were chat messages on the board's
-// hidden puzzle, pinned to the board, and the rules here are those of the
-// chat methods they went through (send, edit, delete, remove reaction) and
-// the board's own (resolve, delete a thread), on BoardComments instead.
+// A board's comments: chat messages in Jolly Roger, in the board's chat
+// puzzle, pinned to the board. The rules here are those of the chat methods
+// they go through (send, edit, delete, remove reaction) and the board's own
+// (resolve, delete a thread). With the feed on, each call is checked here
+// (the board's access and nodes are the service's to judge) and then passed
+// to Jolly Roger with the caller's token, which writes it; the feed brings
+// it back into BoardComments. Without the feed (tests, a deployment with no
+// Jolly Roger) BoardComments is written here instead.
+
+export const COMMENT_METHOD = "BoardService.methods.comment";
+
+type JrAction =
+  | {
+      op: "post";
+      id: string;
+      content: string;
+      anchor?: CommentAnchorInput & { puzzle?: string };
+      parentId?: string;
+    }
+  | { op: "edit"; messageId: string; content: string }
+  | { op: "delete"; messageId: string }
+  | { op: "react"; messageId: string; emoji: string; on: boolean }
+  | { op: "resolve"; messageId: string; resolved: boolean };
+
+// Passes a checked call on to Jolly Roger, as the token's person
+async function viaJr(token: string | undefined, action: JrAction) {
+  if (!token) throw new ServiceError(401, "No token to act with");
+  return callJr(COMMENT_METHOD, [{ token, action }]);
+}
 
 // A reply (or reaction) that joins a comment thread adds to the board, so it
 // needs a board that can be commented on, as a new comment does. A resolved
@@ -53,7 +81,10 @@ export async function assertValidCommentAnchor(
     ) {
       throw new ServiceError(400, "Comments can't be pinned there");
     }
+    // The card's puzzle, so its people can be told
+    return node.type === "puzzle" ? node.puzzle : undefined;
   }
+  return undefined;
 }
 
 const isBlank = (content: BoardCommentContentType) =>
@@ -83,14 +114,26 @@ async function sendMessage({
   sender,
   parentId,
   comment,
+  id,
 }: {
   boardId: string;
   huntId: string;
   content: BoardCommentContentType;
   sender: string;
   parentId?: string;
-  comment?: CommentAnchorInput;
+  comment?: CommentAnchorInput & { puzzle?: string };
+  // The caller's id for it, so a retried post finds the one that landed
+  id?: string;
 }) {
+  if (id !== undefined) {
+    const existing = await BoardComments.findOneAllowingDeletedAsync(id, {
+      projection: { board: 1, sender: 1 },
+    });
+    if (existing) {
+      if (existing.board === boardId && existing.sender === sender) return id;
+      throw new ServiceError(400, "That id is taken");
+    }
+  }
   // A reply at any depth in a comment thread belongs to that thread.
   let thread: string | undefined;
   if (parentId !== undefined) {
@@ -113,6 +156,7 @@ async function sendMessage({
 
   const insert = () =>
     BoardComments.insertAsync({
+      ...(id !== undefined ? { _id: id } : {}),
       board: boardId,
       hunt: huntId,
       content,
@@ -194,34 +238,57 @@ export async function postComment(
   claims: Claims,
   boardId: string,
   {
+    id,
     text,
     parentId,
     anchor,
-  }: { text: string; parentId?: string; anchor?: CommentAnchorInput },
+  }: {
+    id?: string;
+    text: string;
+    parentId?: string;
+    anchor?: CommentAnchorInput;
+  },
+  token?: string,
 ) {
   assertCommentLength(text);
   const content = contentFromMessage(text);
   if (isBlank(content)) {
     throw new ServiceError(400, "A comment can't be empty");
   }
+  let cardPuzzle: string | undefined;
   if (anchor) {
     if (parentId !== undefined) {
       throw new ServiceError(400, "A reply can't start a comment thread");
     }
-    await assertValidCommentAnchor(claims, boardId, anchor);
+    cardPuzzle = await assertValidCommentAnchor(claims, boardId, anchor);
   } else if (parentId !== undefined) {
     await assertMayReplyInThread(claims, boardId, parentId);
   } else {
     throw new ServiceError(400, "A comment needs a pin or a parent");
   }
   const { board } = await assertMayCommentOnBoard(claims, boardId);
+  const comment = anchor
+    ? { ...anchor, ...(cardPuzzle ? { puzzle: cardPuzzle } : {}) }
+    : undefined;
+  if (commentsViaJollyRoger()) {
+    const messageId = id ?? Random.id();
+    await viaJr(token, {
+      op: "post",
+      id: messageId,
+      content: JSON.stringify(content),
+      ...(comment ? { anchor: comment } : {}),
+      ...(parentId !== undefined ? { parentId } : {}),
+    });
+    return messageId;
+  }
   return sendMessage({
     boardId,
     huntId: board.hunt,
     content,
     sender: claims.user,
     parentId,
-    comment: anchor,
+    comment,
+    id,
   });
 }
 
@@ -234,6 +301,7 @@ export async function react(
   messageId: string,
   emoji: string,
   on: boolean,
+  token?: string,
 ) {
   const content = contentFromMessage(emoji);
   if (
@@ -241,6 +309,11 @@ export async function react(
     !isReaction({ content, parentId: messageId })
   ) {
     throw new ServiceError(400, "A reaction is an emoji");
+  }
+  if (commentsViaJollyRoger()) {
+    if (on) await assertMayReplyInThread(claims, boardId, messageId);
+    await viaJr(token, { op: "react", messageId, emoji, on });
+    return undefined;
   }
   if (on) {
     await assertMayReplyInThread(claims, boardId, messageId);
@@ -276,6 +349,7 @@ export async function editComment(
   boardId: string,
   messageId: string,
   text: string,
+  token?: string,
 ) {
   const message = await BoardComments.findOneAsync({
     _id: messageId,
@@ -309,6 +383,14 @@ export async function editComment(
     throw new ServiceError(400, "A reply can't be edited into a reaction");
   }
 
+  if (commentsViaJollyRoger()) {
+    await viaJr(token, {
+      op: "edit",
+      messageId,
+      content: JSON.stringify(contentObj),
+    });
+    return;
+  }
   // Only the content and when it changed are written, so a reply or comment
   // pin stays as it is. A delete that lands first wins.
   await BoardComments.updateAsync(
@@ -335,8 +417,13 @@ export async function setCommentResolved(
   boardId: string,
   messageId: string,
   resolved: boolean,
+  token?: string,
 ) {
   await rootCommentForWrite(claims, boardId, messageId);
+  if (commentsViaJollyRoger()) {
+    await viaJr(token, { op: "resolve", messageId, resolved });
+    return;
+  }
   if (!resolved) {
     await BoardComments.updateAsync(messageId, {
       $unset: { "comment.resolvedAt": 1, "comment.resolvedBy": 1 },
@@ -364,6 +451,7 @@ export async function deleteThread(
   claims: Claims,
   boardId: string,
   messageId: string,
+  token?: string,
 ) {
   const userId = claims.user;
   const message = await rootCommentForWrite(claims, boardId, messageId);
@@ -384,6 +472,10 @@ export async function deleteThread(
       }
     }
 
+    if (commentsViaJollyRoger()) {
+      await viaJr(token, { op: "delete", messageId });
+      return;
+    }
     await BoardComments.destroyAsync({
       $or: [{ _id: messageId }, { thread: messageId }],
     });
@@ -397,6 +489,7 @@ export async function deleteReply(
   claims: Claims,
   boardId: string,
   messageId: string,
+  token?: string,
 ) {
   const message = await BoardComments.findOneAsync({
     _id: messageId,
@@ -413,6 +506,10 @@ export async function deleteReply(
     return;
   }
   await assertMayCommentOnBoard(claims, boardId);
+  if (commentsViaJollyRoger()) {
+    await viaJr(token, { op: "delete", messageId });
+    return;
+  }
 
   await BoardComments.updateAsync(
     { _id: messageId, deletedAt: { $exists: false } },
@@ -446,13 +543,14 @@ export async function deleteComment(
   claims: Claims,
   boardId: string,
   messageId: string,
+  token?: string,
 ) {
   const message = await BoardComments.findOneAsync(messageId, {
     projection: { comment: 1 },
   });
   if (message?.comment) {
-    await deleteThread(claims, boardId, messageId);
+    await deleteThread(claims, boardId, messageId, token);
   } else {
-    await deleteReply(claims, boardId, messageId);
+    await deleteReply(claims, boardId, messageId, token);
   }
 }

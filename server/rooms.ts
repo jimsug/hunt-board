@@ -37,6 +37,7 @@ import {
   setLiveClaims,
 } from "./live";
 import Logger from "./logger";
+import { retryParkedPins } from "./pinSync";
 import { assertWhiteboardEnabled } from "./whiteboard";
 import { takeBigRead } from "./whiteboardVersions";
 
@@ -49,6 +50,9 @@ import { takeBigRead } from "./whiteboardVersions";
 export interface RoomMember {
   id: string;
   claims: Claims;
+  // The token the claims came in, renewed with them: comment calls pass it
+  // to Jolly Roger, which checks it before acting for this person
+  token?: string;
   hideInk: boolean;
   send(message: ServerMessage): void;
   close(code: number, reason: string): void;
@@ -113,6 +117,8 @@ async function loadRoom(boardId: string): Promise<Room> {
     }
   });
   const stopHuntData = onHuntData((change) => forwardHuntData(room, change));
+  // Pins of this board's that Jolly Roger hadn't taken get another round
+  retryParkedPins(boardId);
   room.unsubscribe = () => {
     stopChanges();
     stopHuntData();

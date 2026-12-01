@@ -85,8 +85,11 @@ source.
   and reactions as their own collection (`board_comments`) keyed by `board`
   rather than `puzzle`. The fields keep chat's names (`content`, `sender`,
   `timestamp`, `parentId`, `comment`, `thread`, `editedAt`, `deletedAt`) so
-  the comment code reads the same; `content` keeps text, mention and puzzle
-  blocks but not image or role-mention blocks, and `pinTs` is gone. A reaction
+  the comment code reads the same; `content` keeps every block Jolly Roger's
+  chat has (text, mentions, role mentions, puzzle links, images), and `pinTs`
+  is gone. With the feed on it's a copy of the board's comment threads in
+  Jolly Roger (see "Comments in Jolly Roger"); the pin's `comment.puzzle` is
+  the card's puzzle when it's on a card. A reaction
   is still a message whose only content is an emoji (`lib/isReaction.ts`).
   `sender` stays optional only so the lib and its tests are unchanged; the
   server always sets it.
@@ -196,8 +199,10 @@ in-lock guard pairs as the source has them.
   to the text cap.
   Lock names are `board-comment:` for `chat-message:`. Inserts set
   `createdBy: sender` themselves, where the method context did it. No
-  notifications, mentions or images. `UNCOMMENTABLE_TYPES` and
-  `assertCoordinate` are exported from `whiteboardEdits.ts` for it.
+  notifications, mentions or images here (Jolly Roger's own hooks notify).
+  `UNCOMMENTABLE_TYPES` and `assertCoordinate` are exported from
+  `whiteboardEdits.ts` for it. With the feed on, every call is passed on to
+  Jolly Roger once it's checked (see "Comments in Jolly Roger").
 - `whiteboardEdits.ts`: `Mongo.Selector` is the shim's `Selector`;
   `InkPointPattern` is `InkPoint` in `lib/protocol.ts`; the operator checks
   (`userMayWritePuzzlesForHunt`) are `isOperator(claims)`;
@@ -368,6 +373,8 @@ New, to the service design; nothing here has a Jolly Roger counterpart.
   `Content-Security-Policy: frame-ancestors <JR_URL>`; API and asset
   responses carry nothing about framing. The board url `POST /boards`
   answers is `<PUBLIC_URL>/boards/<id>`; Jolly Roger adds `?token=`.
+  `POST /boards` may carry a hunt board's `chatPuzzle`, which is recorded
+  on the board (asking again with one fills it in on an older board).
 - `app.ts` is `startService({ config, port })`: Bun.serve with `/ws`
   upgraded and everything else routed to the HTTP handler,
   `pruneWhiteboardVersions` a minute after start and hourly after that
@@ -476,6 +483,50 @@ hunt (the settings to every board). `lib/discord.ts` (the avatar url) and
 `client/avatarUtils.ts` (the custom avatar's url) are Jolly Roger's, cut
 down; `lib/models/DiscordAccount.ts` is unchanged. `lib/models/Puzzles.ts`
 keeps `lockedSummary` too.
+
+## Comments in Jolly Roger
+
+New. With the feed on, a board's comments live in Jolly Roger as chat
+messages in the board's chat puzzle (a hunt board's hidden whiteboard
+puzzle, `Whiteboards.chatPuzzle`, given by `POST /boards`; a puzzle's
+board's own), so they show and can be answered in Jolly Roger's chat, and
+Jolly Roger's hooks notify mentions and the people on a pinned card's
+puzzle. Without the feed (tests, a deployment with no Jolly Roger) they
+stay in `BoardComments` as before; `commentBackend.ts` holds which.
+
+- `server/feed/comments.ts` subscribes to each board's chat
+  (`ChatMessages.publications.forPuzzle`) and copies the comment threads (a
+  root with `comment`, and anything with `thread`) into `BoardComments`
+  under the board, leaving ordinary chat alone. After a reconnect, what the
+  server doesn't send again goes, as do the service's own comments from
+  before.
+- `server/comments.ts` checks each call as before (the board's access and
+  nodes, authorship from the copy), then passes it to
+  `BoardService.methods.comment` with the caller's token (kept on the
+  socket, renewed with it), which Jolly Roger checks before writing as that
+  person. A post carries an id, the client's when it gives one, so a retry
+  finds the post that landed.
+- `server/jrCalls.ts` makes those calls over the feed's connection: none
+  without one, `JR_CALL_TIMEOUT_MS` to answer, `JR_CALLS_IN_FLIGHT` out and
+  `JR_CALL_QUEUE` waiting at most, and anything past that a 503 "Couldn't
+  reach Jolly Roger". Jolly Roger's own refusals come back with their code.
+- `server/pinSync.ts` sends the pins the board moves itself (a node's
+  comments coming off it, back on a restore, onto a replacement card) to
+  `BoardService.methods.setCommentAnchors`, after writing them to the copy
+  so the board shows them at once. Batches of up to
+  `MAX_PIN_UPDATES_PER_CALL`, `PIN_UPDATE_ATTEMPTS` tries each, then held
+  ("parked") until the next login or the board's room opening; the copy
+  keeps a held pin over what Jolly Roger sends until Jolly Roger's matches.
+  At most `MAX_PENDING_PINS`, in memory.
+- `client/commentWrites.ts`: a tab sends one comment write at a time, and
+  tries one that couldn't reach Jolly Roger `COMMENT_SEND_ATTEMPTS` times
+  (`COMMENT_RETRY_BASE_MS`, doubling) before the composer's Send becomes
+  "Try again", which sends the same text with the same id.
+- `WhiteboardPage.tsx` listens for `{ t: "focus", comment }` from Jolly
+  Roger's origin (its chat's "show on board") and shows that comment.
+- `CommentText.tsx` and `lib/chatMessagePlainText.ts` show role mentions
+  and images, which comments written in Jolly Roger's chat can have
+  (`lib/nodeIsImage.ts`, `lib/nodeIsRoleMention.ts`).
 
 ## `client/`: the board in the browser
 

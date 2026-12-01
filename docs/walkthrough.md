@@ -78,7 +78,7 @@ Beside the copies, `server/feed/people.ts` keeps the hunt's people (names, Disco
 - **Every model write notifies; rooms only forward.** If something doesn't update on screen, it's either not written through a model or the room's routing (`doc.board`, `doc.hunt`) doesn't match.
 - **Presence is never stored.** Rooms hold it; a restart forgets it; that's intended.
 - **Caps live in `lib/whiteboard/limits.ts` and are enforced server-side** regardless of what the client does. The client reads the same file to disable controls early.
-- **The service writes nothing to Jolly Roger.** The feed's account is used for `login` and its subscriptions (puzzles and tags, people, presence, the tag synonyms); the DDP client can call methods, which is the blast radius if the host is compromised.
+- **The service writes to Jolly Roger only as someone.** The feed's account is used for `login`, its subscriptions (puzzles and tags, people, presence, the tag synonyms, the boards' chats) and two methods: `BoardService.methods.comment`, which acts only on a person's token that Jolly Roger signed, and `setCommentAnchors`, which only moves pins in a board's own chat. Comments live in Jolly Roger; the service keeps a copy. A compromised host has the shared secret, so it could mint tokens: that, and the account's member access, is the blast radius.
 - **Ids are Meteor-style everywhere** (`lib/typedModel/regexes.ts`), including the user, hunt and puzzle ids in a token; anything else is refused at hello.
 
 ## The adapter, file by file

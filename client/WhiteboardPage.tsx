@@ -146,6 +146,23 @@ const WhiteboardPage = ({ session }: { session: Session }) => {
     [setSearchParams],
   );
 
+  // Jolly Roger's page around the board (its chat's "show on board") asks
+  // the board to show a comment. Only its origin is listened to.
+  const jrUrl = current?.jrUrl;
+  useEffect(() => {
+    if (!jrUrl) return undefined;
+    const origin = new URL(jrUrl).origin;
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== origin) return;
+      const data = event.data as { t?: unknown; comment?: unknown } | null;
+      if (data?.t === "focus" && typeof data.comment === "string") {
+        boardFocus.focusComment(data.comment);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [jrUrl, boardFocus]);
+
   if (state.status === "expired") {
     return (
       <Alert variant="warning" className="jr-board-message">

@@ -1,3 +1,4 @@
+import { commentWriteBusy } from "client/commentWrites";
 import { Users, useTracker, WhiteboardPresence } from "client/store";
 import { MAX_COMMENT_LENGTH } from "lib/whiteboard/limits";
 import React, {
@@ -93,6 +94,7 @@ const CommentComposer = ({
   autoFocus = false,
   compact = false,
   disabled = false,
+  retry = false,
   onSend,
   onHasTextChange,
 }: {
@@ -103,6 +105,8 @@ const CommentComposer = ({
   compact?: boolean;
   // Keeps what's written but won't send it.
   disabled?: boolean;
+  // The last send couldn't reach Jolly Roger: Send offers to try again.
+  retry?: boolean;
   // Receives the text, and a callback for when the server refuses it, which
   // puts the text back if nothing new has been written since.
   onSend: (text: string, onRefused: () => void) => void;
@@ -125,6 +129,8 @@ const CommentComposer = ({
   }, [autoFocus]);
 
   const hasText = text.trim().length > 0;
+  // One comment write at a time from this tab
+  const busy = useTracker(() => commentWriteBusy.get(), []);
   useEffect(() => {
     onHasTextChange?.(hasText);
   }, [hasText, onHasTextChange]);
@@ -178,7 +184,7 @@ const CommentComposer = ({
   );
 
   const send = useCallback(() => {
-    if (disabled || !hasText) return false;
+    if (disabled || busy || !hasText) return false;
     const sent = text;
     changeText("");
     onSend(sent.trim(), () => {
@@ -189,7 +195,7 @@ const CommentComposer = ({
       }
     });
     return true;
-  }, [disabled, hasText, text, onSend, changeText]);
+  }, [disabled, busy, hasText, text, onSend, changeText]);
 
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -265,9 +271,11 @@ const CommentComposer = ({
         size="sm"
         $compact={compact}
         onClick={send}
-        disabled={disabled || !hasText}
+        disabled={disabled || busy || !hasText}
       >
-        {t("whiteboard.comments.send", "Send")}
+        {retry
+          ? t("whiteboard.comments.tryAgain", "Try again")
+          : t("whiteboard.comments.send", "Send")}
       </SendButton>
     </Row>
   );

@@ -245,15 +245,31 @@ const takesThePointer = (element: Element) => {
 
 // Stands in for the server refusing a method, answering later as Meteor
 // does, until restored.
-const refuseCalls = (method: { call: (...args: never[]) => unknown }) =>
-  sinon.stub(method, "call").callsFake((...args: unknown[]) => {
+// Refuses a method's calls, however they're made (a callback or a promise)
+const refuseCalls = (method: {
+  call: (...args: never[]) => unknown;
+  callPromise: (...args: never[]) => Promise<unknown>;
+}) => {
+  const refusal = () => new Meteor.Error(403, "Refused for the test");
+  const call = sinon.stub(method, "call").callsFake((...args: unknown[]) => {
     const callback = args.at(-1);
     if (typeof callback === "function") {
-      Meteor.defer(() =>
-        callback(new Meteor.Error(403, "Refused for the test")),
-      );
+      Meteor.defer(() => callback(refusal()));
     }
   });
+  const callPromise = sinon
+    .stub(method, "callPromise")
+    .callsFake(() => Promise.reject(refusal()));
+  return {
+    get calledOnce() {
+      return call.callCount + callPromise.callCount === 1;
+    },
+    restore() {
+      call.restore();
+      callPromise.restore();
+    },
+  };
+};
 
 // Stands in for a phone held upright, until restore puts things back:
 // PuzzlePage's narrow layout goes by innerWidth, and the board's compact
@@ -5704,7 +5720,7 @@ describe("whiteboard page", function () {
             .fetch()
             .filter((n) => n._id !== a && n._id !== b);
         lookAt(base);
-        let refuse: sinon.SinonStub | undefined;
+        let refuse: ReturnType<typeof refuseCalls> | undefined;
         try {
           await openBoard();
           await pressBoard();
