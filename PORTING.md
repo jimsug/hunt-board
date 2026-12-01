@@ -660,18 +660,23 @@ brings the snapshot again, with or without the ink's points.
 - `PuzzleCardNode.tsx`: the people row reads the puzzle's `PuzzleViewers`
   document (the server's `computePuzzleViewers`) where Jolly Roger's read
   `PeopleContext`; the rest is as it was.
-- `CommentComposer.tsx`: a textarea in place of the chat editor. Enter
-  sends, Shift+Enter breaks the line, `@` offers the names of the people
-  seen on the board (those here now first) and completes to the name as
-  text; no mentions, puzzle links or images.
+- `CommentComposer.tsx`: Jolly Roger's, over `FancyEditor` (unchanged but
+  for its imports and a user type of its own: the board's people have no
+  emails or Google accounts to match on), with @-mentions of the hunt's
+  people and @operators, !-puzzle links and pasted or dropped images. No
+  `huntId`/`puzzleId` (the store holds one hunt), and one comment write at a
+  time with "Try again" (see "Comments in Jolly Roger"). It sends the
+  content as a JSON string, which `comment.post` and `comment.edit` take as
+  `content` (they still take plain `text`) and `server/commentContent.ts`
+  checks as Jolly Roger checks a chat message.
 - `CommentPanel.tsx`: over `BoardComments` and the comment calls; no
   `huntId`/`puzzleId`, no roles, no Discord avatars; "operator" from the
-  welcome; Escape in the composer is judged on the textarea.
+  welcome.
 - `CommentText.tsx` (new, for `ChatMessage`): text as markdown, mentions as
-  `@name`, puzzle links into Jolly Roger; no images or role mentions.
+  `@name`, role mentions, puzzle links into Jolly Roger, and images.
 - `CommentReactions.tsx` (new, for `ChatMessageReactions`): one
-  `comment.react { on }` call per toggle, and a row of eight emoji in place
-  of the emoji-picker-react picker.
+  `comment.react { on }` call per toggle, and Jolly Roger's
+  `ReactionPicker` (emoji-picker-react, loaded when it's opened).
 - `CommentLayer.tsx`, `CommentList.tsx`, `useBoardComments.ts`,
   `useWhiteboardComments.ts`: `BoardComments` types and the board's id in
   place of chat and the backing puzzle.
@@ -696,26 +701,30 @@ brings the snapshot again, with or without the ink's points.
   since the previous update, clamped to 60 to 250 ms, so a remote cursor
   doesn't stop between updates.
 - `useImageTool.ts`, `useChatImagesEnabled.ts`, `uploadChatImage.ts`: the
-  Image button stays, disabled while the welcome says `imagesEnabled` is
-  off; `uploadChatImage` fails every upload as "nowhere to store images"
-  until uploads have their workstream, and takes no puzzle id.
+  Image button is off while the welcome says `imagesEnabled` is; comments
+  go by `commentImagesEnabled` (`useCommentImagesEnabled`). `uploadChatImage`
+  is Jolly Roger's, asking the board's server (`image.upload`) rather than
+  Jolly Roger's, so it takes no puzzle id; its PNG conversion is
+  `client/imageConversion.ts`, from Jolly Roger's `InsertImage`.
+- `useChatImageUpload.ts`, `useEditorImageUpload.ts`: Jolly Roger's, without
+  the puzzle id. `useMentionableUsers.ts` is the hunt's people in `Users`.
 - `useTagSynonyms.ts`: `ServiceSettings`' table, else the built-in one.
 - `RelativeTime.tsx`: `window.setTimeout` for `Meteor.setTimeout`.
 - `search.ts`: the guess matcher dropped (no guesses here).
 - `lib/chatMessagePlainText.ts`, `lib/nodeIsMention.ts`,
-  `lib/nodeIsPuzzle.ts`: over the `BoardComments` content types, without
-  image and role-mention nodes; the firehose form is gone.
+  `lib/nodeIsPuzzle.ts`, `lib/nodeIsImage.ts`, `lib/nodeIsRoleMention.ts`:
+  over the `BoardComments` content types; the firehose form is gone.
+  `lib/matchPuzzles.ts` is unchanged; `lib/discord.ts` gains
+  `formatDiscordName`.
 
 Not brought across: `PeopleContext.ts` (the cards read `PuzzleViewers`), `ChatLoadedContext.ts`,
 `ShowOnBoardLink.tsx` (a Jolly Roger page's link into the board),
-`useTypedSubscribe.ts`, `usePuzzleViewers*.ts`, `useMentionableUsers.ts`,
-`useEditorImageUpload.ts`, `useSubscribeDisplayNames.ts`, `FancyEditor`,
-`ReactionPicker`, `ChatMessage`, `ChatMessageReactions`, and the puzzle
-page the board sat in.
+`useTypedSubscribe.ts`, `usePuzzleViewers*.ts`, `useSubscribeDisplayNames.ts`,
+`ChatMessage`, `ChatMessageReactions`, and the puzzle page the board sat in.
 
 Where this leans on the server: `welcome` carries `jrUrl` (from
-`JR_URL`), `imagesEnabled` (false until uploads exist) and `flags` (the
-active flag names), added in `server/ws.ts`.
+`JR_URL`), `imagesEnabled` and `commentImagesEnabled` (see "Images") and
+`flags` (the active flag names), added in `server/ws.ts`.
 
 ### Tests (client)
 
@@ -784,16 +793,15 @@ The helpers at the top of the test file are rewritten for the data layer
   round trip, so it settles once the page's store has what it changed, as
   a Meteor method's promise settled after its writes had reached the
   client.
-- The comment composer is a textarea: `[data-slate-editor]` is `textarea`
-  and typing is a change event (`typeInto`).
 - The "offline" test sets the `connection` cell where it stubbed
   `Meteor.status`; the double-click test checks `navigation.went()` (the
   router shim's `topNavigation` seam) where it read the router's location.
-- "turns the Image tool, pasting and dropping off" has no upload to spy on
-  (the port's `uploadChatImage` is a module function); it checks nothing
-  landed on the board instead. The three image tests that only place image
-  nodes by hand open the board with `openBoard()` rather than waiting for
-  an enabled Image tool.
+- The image tests stub `createImageUpload` where they stubbed
+  `createChatImageUpload`, with no puzzle id in its arguments, and turn
+  images on with the test bucket (`setImageBucketOn`, which reopens the
+  page's socket so the welcome says so) where they stubbed Jolly Roger's
+  setting. "turns the Image tool, pasting and dropping off" checks nothing
+  landed on the board rather than spying on the upload.
 - `assert.isRejected` (chai-as-promised) is a local `rejects`.
 - `stabilize` waits for the page's socket to be open with no call awaiting
   its answer, then a turn. Meteor's waited for every subscription to be
@@ -811,12 +819,9 @@ The helpers at the top of the test file are rewritten for the data layer
   it as the running test's uncaught error; the runner keeps it from mocha.
   The tests that care about it (`collectPageErrors`) listen for the error
   event themselves and still see it.
-- The reaction picker is a row of emoji buttons labelled with the emoji, so
-  the phone test finds `button[aria-label="✅"]` where it found
-  emoji-picker-react's `[data-unified="2705"]`.
 
-Of the source's 204 cases, 185 are kept (187 as run, since the touch
-target test is written for three zooms) and 19 dropped, with the reason:
+Of the source's 204 cases, 193 are kept (195 as run, since the touch
+target test is written for three zooms) and 11 dropped, with the reason:
 
 - `offers operators a button to create the board` and `doesn't offer to
   create a board on an archived hunt`: the create-board page (a board comes
@@ -831,15 +836,6 @@ target test is written for three zooms) and 19 dropped, with the reason:
   own pages.
 - `gets a handle from typedSubscribe.async for a subscription that's
   already ready`: `typedSubscribe`.
-- `adds an image from the Image tool in the middle of the view, no wider
-  than 480`, `pastes an image at the pointer, at its own size`, `adds an
-  image file dropped on the board where it's dropped`, `leaves an image
-  dropped into a comment to the comment`, `says why an upload failed, and
-  leaves nothing on the board`: image uploads.
-- `uploads an image pasted into a comment and puts it in`, `says why an
-  image upload failed, and won't send the failed image`, `says so, and
-  uploads nothing, when the server has nowhere for images`: images in the
-  comment composer.
 - `telling a puzzle's people about a comment on its card` (the whole
   describe, one test): notifications.
 - `shows the canvas, styled, and chat once there's a board` keeps its
@@ -870,6 +866,17 @@ What the tests found and what changed for them:
 - `client/methods.ts`: `setWhiteboardLive` has a `name` ("live");
   `client/compat/meteor.ts` has `Meteor.defer`.
 
-## Left for later workstreams
+## Images
 
-- Image uploads and the signed policy.
+New. The service signs image uploads itself (`image.upload`, in
+`server/imageUploads.ts` and `server/images.ts`, as Jolly Roger's
+`createChatImageUpload` and `getS3UploadParams` do: PNG, JPEG or GIF, up to
+`MAX_UPLOAD_BYTES`, five minutes to start) with its own AWS credentials,
+into Jolly Roger's image bucket (`S3_IMAGE_BUCKET_NAME` and
+`S3_IMAGE_BUCKET_REGION` name the same bucket as Jolly Roger's Setup page).
+Keys are `<hunt>/<the board's chat puzzle, or the board>/<id>`, the shape
+Jolly Roger's chat takes as stored, so an image put in a comment passes its
+check. Anyone who may comment on the board may upload. The welcome's
+`imagesEnabled` says there's a bucket (the Image tool), and
+`commentImagesEnabled` that it's also the one Jolly Roger says it uses (the
+feed's image bucket prefix), since comments go to Jolly Roger.
