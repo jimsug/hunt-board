@@ -155,8 +155,13 @@ export const TEST_BUCKET = {
   bucketRegion: "us-east-1",
 };
 
-export const setImageBucketOn = (on: boolean) =>
-  post("/test/fixture", { op: "imageBucket", on, ...TEST_BUCKET });
+// Whether there's a bucket is in the welcome (a deployment's bucket doesn't
+// change while a socket is open), so the page's socket opens afresh to hear
+// the change
+export async function setImageBucketOn(on: boolean) {
+  await post("/test/fixture", { op: "imageBucket", on, ...TEST_BUCKET });
+  if (page) await login(page.person);
+}
 
 export type PresenceDoc = {
   _id: string;

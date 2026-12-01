@@ -14,6 +14,7 @@ import { assert } from "chai";
 import { Meteor } from "client/compat/meteor";
 import { LONG_PRESS_MS } from "client/components/whiteboard/touch";
 import {
+  createImageUpload,
   deleteBoardComment,
   deleteWhiteboardEdges,
   deleteWhiteboardNodes,
@@ -409,15 +410,19 @@ const typeInto = async (editor: HTMLElement, text: string) => {
     await stabilize();
   });
   await act(async () => {
-    fireEvent.change(editor, {
-      target: { value: `${(editor as HTMLTextAreaElement).value}${text}` },
-    });
+    editor.dispatchEvent(
+      new InputEvent("beforeinput", {
+        inputType: "insertText",
+        data: text,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
     await stabilize();
   });
 };
-// The open composer's text box: Jolly Roger's was a Slate editor, the
-// service's a textarea.
-const COMPOSER = "textarea";
+// The open composer's text box, the Slate editor Jolly Roger's chat uses
+const COMPOSER = "[data-slate-editor]";
 
 const linesBetween = (boardId: string, source: string, target: string) =>
   WhiteboardEdges.find({
@@ -5779,6 +5784,57 @@ describe("whiteboard page", function () {
         if (left.length > 0) await removeNodes(left.map((n) => n._id));
       };
 
+      const UPLOAD_URL = "https://upload.example.com/";
+
+      // Stands in for createImageUpload and the upload to the bucket,
+      // handing out an address in the test bucket for each image. With
+      // hold, nothing is handed out until release is called.
+      const stubUploads = ({ hold = false } = {}) => {
+        const urls: string[] = [];
+        const held: (() => void)[] = [];
+        const upload = sinon
+          .stub(createImageUpload, "call")
+          .callsFake((...args: unknown[]) => {
+            const callback = args.at(-1);
+            if (typeof callback !== "function") return;
+            const publicUrl = `https://s3.${TEST_BUCKET.bucketRegion}.amazonaws.com/${TEST_BUCKET.bucketName}/${huntId}/${Random.id()}/${Random.id()}`;
+            urls.push(publicUrl);
+            const answer = () =>
+              callback(undefined, {
+                publicUrl,
+                uploadUrl: UPLOAD_URL,
+                fields: { key: "upload" },
+              });
+            if (hold) {
+              held.push(answer);
+            } else {
+              Meteor.defer(answer);
+            }
+          });
+        const realFetch = window.fetch.bind(window);
+        const fetch = sinon
+          .stub(window, "fetch")
+          .callsFake((input, init) =>
+            input === UPLOAD_URL
+              ? Promise.resolve(new Response(null))
+              : realFetch(input, init),
+          );
+        return {
+          urls,
+          upload,
+          release: () => held.splice(0).forEach((answer) => answer()),
+          restore: () => {
+            fetch.restore();
+            upload.restore();
+          },
+        };
+      };
+      const openWithImages = async () => {
+        await setImageBucket.callPromise({ on: true });
+        await openBoard();
+        await waitFor(() => assert.isFalse(imageButton().disabled));
+      };
+
       // An image on the board as the Image tool would leave it
       const placeImage = async (position: { x: number; y: number }) => {
         const _id = Random.id();
@@ -5802,6 +5858,381 @@ describe("whiteboard page", function () {
         });
         return { _id, image };
       };
+
+      it("adds an image from the Image tool in the middle of the view, no wider than 480", async function () {
+        this.timeout(30000);
+        const base = { x: 50000, y: 50000 };
+        const stubs = stubUploads({ hold: true });
+        lookAt(base);
+        try {
+          await openWithImages();
+          const input = document.querySelector<HTMLInputElement>(
+            ".jr-image-tool-input",
+          )!;
+          assert.exists(input);
+          const picker = sinon.stub(input, "click");
+          try {
+            await click(imageButton());
+            sinon.assert.calledOnce(picker);
+          } finally {
+            picker.restore();
+          }
+
+          const file = await pngFile(960, 480);
+          await act(async () => {
+            fireEvent.change(input, { target: { files: [file] } });
+            await stabilize();
+          });
+          const box = pane().getBoundingClientRect();
+          const centre = {
+            x: base.x - 150 + box.width / 2,
+            y: base.y - 150 + box.height / 2,
+          };
+          // While it uploads, a placeholder the size it will be stands
+          // where it will land, and nothing is saved
+          const placeholder = await waitFor(() => {
+            const found = document.querySelector<HTMLElement>(
+              ".jr-image-uploading",
+            );
+            assert.exists(found);
+            return found;
+          });
+          assert.equal(placeholder.style.width, "480px");
+          assert.equal(placeholder.style.height, "240px");
+          const [, left, top] = /translate\(([-\d.]+)px, ([-\d.]+)px\)/
+            .exec(placeholder.style.transform)!
+            .map(Number);
+          assert.closeTo(left!, centre.x - 240, 1);
+          assert.closeTo(top!, centre.y - 120, 1);
+          sinon.assert.calledOnce(stubs.upload);
+          assert.isEmpty(await images());
+          stubs.release();
+
+          const node = await waitFor(async () => {
+            const [found, ...more] = await images();
+            assert.isEmpty(more);
+            assert.exists(found);
+            return found;
+          });
+          sinon.assert.calledWith(stubs.upload, { mimeType: "image/png" });
+          assert.deepEqual(node.image, {
+            url: stubs.urls[0]!,
+            width: 960,
+            height: 480,
+          });
+          assert.equal(node.width, 480);
+          assert.equal(node.height, 240);
+          assert.closeTo(node.position.x + 240, centre.x, 1);
+          assert.closeTo(node.position.y + 120, centre.y, 1);
+          assert.isUndefined(node.parent);
+          const shown = await nodeShown(node._id);
+          await waitFor(() => {
+            const img = shown.querySelector("img");
+            assert.equal(img?.getAttribute("src"), stubs.urls[0]);
+            assert.equal(img?.getAttribute("draggable"), "false");
+          });
+          assert.isFalse(placeholder.isConnected);
+        } finally {
+          stubs.restore();
+          forgetView();
+          await removeImages();
+        }
+      });
+
+      it("pastes an image at the pointer, at its own size", async function () {
+        this.timeout(30000);
+        const base = { x: 51000, y: 50000 };
+        const stubs = stubUploads();
+        const screenAt = lookAt(base);
+        try {
+          await openWithImages();
+          await pressBoard();
+          const at = { x: base.x + 300, y: base.y + 200 };
+          await act(async () => {
+            fireEvent.pointerMove(pane(), {
+              pointerId: 1,
+              ...screenAt(at.x, at.y),
+            });
+            await stabilize();
+          });
+          const data = new DataTransfer();
+          data.items.add(await pngFile(200, 100));
+          const event = new ClipboardEvent("paste", {
+            clipboardData: data,
+            bubbles: true,
+            cancelable: true,
+          });
+          await act(async () => {
+            pane().dispatchEvent(event);
+            await stabilize();
+          });
+          assert.isTrue(event.defaultPrevented);
+          const node = await waitFor(async () => {
+            const [found] = await images();
+            assert.exists(found);
+            return found;
+          });
+          assert.deepEqual(node.image, {
+            url: stubs.urls[0]!,
+            width: 200,
+            height: 100,
+          });
+          assert.equal(node.width, 200);
+          assert.equal(node.height, 100);
+          assert.closeTo(node.position.x + 100, at.x, 1);
+          assert.closeTo(node.position.y + 50, at.y, 1);
+        } finally {
+          stubs.restore();
+          forgetView();
+          await removeImages();
+        }
+      });
+
+      it("adds an image file dropped on the board where it's dropped", async function () {
+        this.timeout(30000);
+        const base = { x: 52000, y: 50000 };
+        const stubs = stubUploads();
+        const screenAt = lookAt(base);
+        try {
+          await openWithImages();
+          const at = { x: base.x + 250, y: base.y + 150 };
+          const data = new DataTransfer();
+          data.items.add(await pngFile(120, 80));
+          const init = {
+            dataTransfer: data,
+            bubbles: true,
+            cancelable: true,
+            ...screenAt(at.x, at.y),
+          };
+          const over = new DragEvent("dragover", init);
+          const drop = new DragEvent("drop", init);
+          await act(async () => {
+            pane().dispatchEvent(over);
+            pane().dispatchEvent(drop);
+            await stabilize();
+          });
+          assert.isTrue(over.defaultPrevented);
+          assert.isTrue(drop.defaultPrevented);
+          const node = await waitFor(async () => {
+            const [found] = await images();
+            assert.exists(found);
+            return found;
+          });
+          assert.equal(node.image?.url, stubs.urls[0]);
+          assert.equal(node.width, 120);
+          assert.equal(node.height, 80);
+          assert.closeTo(node.position.x + 60, at.x, 1);
+          assert.closeTo(node.position.y + 40, at.y, 1);
+        } finally {
+          stubs.restore();
+          forgetView();
+          await removeImages();
+        }
+      });
+
+      it("leaves an image dropped into a comment to the comment", async function () {
+        this.timeout(30000);
+        const stubs = stubUploads();
+        try {
+          await openWithImages();
+          await click(screen.getByRole("button", { name: /^Comment:/ }));
+          await pressBoard();
+          const editor = await waitFor(() => {
+            const found = document.querySelector<HTMLElement>(
+              "dialog[open] [data-slate-editor]",
+            );
+            assert.ok(found);
+            return found;
+          });
+          await typeInto(editor, "See");
+          const text = editor
+            .querySelector("[data-slate-string]")!
+            .getBoundingClientRect();
+          const data = new DataTransfer();
+          data.items.add(await pngFile(40, 40));
+          const init = {
+            dataTransfer: data,
+            bubbles: true,
+            cancelable: true,
+            clientX: text.right - 1,
+            clientY: text.top + text.height / 2,
+          };
+          const drop = new DragEvent("drop", init);
+          await act(async () => {
+            editor.dispatchEvent(new DragEvent("dragover", init));
+            editor.dispatchEvent(drop);
+            await stabilize();
+          });
+          assert.isTrue(drop.defaultPrevented);
+          await waitFor(() =>
+            assert.exists(editor.querySelector(`img[src="${stubs.urls[0]}"]`)),
+          );
+          // Time for a board image to have started, were one coming
+          await settleFor(500);
+          sinon.assert.calledOnce(stubs.upload);
+          assert.isNull(document.querySelector(".jr-image-uploading"));
+          assert.isEmpty(await images());
+        } finally {
+          stubs.restore();
+          await removeImages();
+        }
+      });
+
+      it("says why an upload failed, and leaves nothing on the board", async function () {
+        this.timeout(30000);
+        const upload = refuseCalls(createImageUpload);
+        try {
+          await openWithImages();
+          const input = document.querySelector<HTMLInputElement>(
+            ".jr-image-tool-input",
+          )!;
+          await act(async () => {
+            fireEvent.change(input, {
+              target: { files: [await pngFile(40, 40)] },
+            });
+            await stabilize();
+          });
+          await screen.findByText("Couldn't save: Refused for the test", {});
+          assert.isTrue(upload.calledOnce);
+          assert.isNull(document.querySelector(".jr-image-uploading"));
+          assert.isEmpty(await images());
+        } finally {
+          upload.restore();
+        }
+      });
+
+      // Comments can have images when there's a bucket (it's Jolly Roger's too:
+      // without the feed, any bucket will do)
+      const imagesEnabled = async (enabled: boolean) => {
+        await setImageBucket.callPromise({ on: enabled });
+        return { restore: () => setImageBucket.callPromise({ on: false }) };
+      };
+
+      // Starts a comment and pastes a PNG into it, giving back its editor.
+      const pasteImageIntoComment = async () => {
+        await openBoard();
+        await click(screen.getByRole("button", { name: /^Comment:/ }));
+        await pressBoard();
+        const editor = await waitFor(() => {
+          const found = document.querySelector<HTMLElement>(
+            "dialog[open] [data-slate-editor]",
+          );
+          assert.ok(found);
+          return found;
+        });
+        await act(async () => {
+          editor.focus();
+          await stabilize();
+        });
+        const pasted = new DataTransfer();
+        pasted.items.add(
+          new File([new Uint8Array([137, 80, 78, 71])], "pasted.png", {
+            type: "image/png",
+          }),
+        );
+        await act(async () => {
+          editor.dispatchEvent(
+            new InputEvent("beforeinput", {
+              inputType: "insertFromPaste",
+              dataTransfer: pasted,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+          await stabilize();
+        });
+        return editor;
+      };
+
+      it("uploads an image pasted into a comment and puts it in", async function () {
+        this.timeout(30000);
+        const enabled = await imagesEnabled(true);
+        const publicUrl = "https://images.example.com/pasted.png";
+        const uploadUrl = "https://upload.example.com/";
+        const upload = sinon
+          .stub(createImageUpload, "call")
+          .callsFake((...args: unknown[]) => {
+            const callback = args.at(-1);
+            if (typeof callback === "function") {
+              Meteor.defer(() =>
+                callback(undefined, { publicUrl, uploadUrl, fields: {} }),
+              );
+            }
+          });
+        const realFetch = window.fetch.bind(window);
+        const fetch = sinon
+          .stub(window, "fetch")
+          .callsFake((input, init) =>
+            input === uploadUrl
+              ? Promise.resolve(new Response(null))
+              : realFetch(input, init),
+          );
+        try {
+          const editor = await pasteImageIntoComment();
+          await waitFor(() => {
+            assert.isTrue(upload.calledOnce);
+            assert.deepEqual(upload.firstCall.args[0], {
+              mimeType: "image/png",
+            });
+            assert.exists(editor.querySelector(`img[src="${publicUrl}"]`));
+          });
+        } finally {
+          fetch.restore();
+          upload.restore();
+          await enabled.restore();
+        }
+      });
+
+      it("says why an image upload failed, and won't send the failed image", async function () {
+        this.timeout(30000);
+        const enabled = await imagesEnabled(true);
+        const upload = refuseCalls(createImageUpload);
+        try {
+          const editor = await pasteImageIntoComment();
+          await waitFor(() => {
+            const note = document.querySelector("dialog[open] output");
+            assert.equal(
+              note?.textContent,
+              "Couldn't add the image: Refused for the test",
+            );
+          });
+          assert.isTrue(upload.calledOnce);
+          const send = within(editor.closest<HTMLElement>("dialog")!).getByRole(
+            "button",
+            { name: "Send" },
+          );
+          assert.isTrue((send as HTMLButtonElement).disabled);
+        } finally {
+          upload.restore();
+          await enabled.restore();
+        }
+      });
+
+      it("says so, and uploads nothing, when the server has nowhere for images", async function () {
+        this.timeout(30000);
+        const enabled = await imagesEnabled(false);
+        const upload = sinon.spy(createImageUpload, "call");
+        try {
+          const editor = await pasteImageIntoComment();
+          await waitFor(() => {
+            const note = document.querySelector("dialog[open] output");
+            assert.equal(
+              note?.textContent,
+              "Images can't be added here: this server has nowhere to store them.",
+            );
+          });
+          assert.isTrue(upload.notCalled);
+          assert.isNull(editor.querySelector("img"));
+          const send = within(editor.closest<HTMLElement>("dialog")!).getByRole(
+            "button",
+            { name: "Send" },
+          );
+          assert.isTrue((send as HTMLButtonElement).disabled);
+        } finally {
+          upload.restore();
+          await enabled.restore();
+        }
+      });
 
       it("puts a deleted image back on undo, with the same upload", async function () {
         this.timeout(30000);
@@ -6637,8 +7068,7 @@ describe("whiteboard page", function () {
           within(panel).getAllByRole("button", { name: "React" })[0]!,
         );
         const tick = await waitFor(() => {
-          // The row of emoji that stands in for the picker
-          const found = document.querySelector('button[aria-label="✅"]');
+          const found = document.querySelector('[data-unified="2705"]');
           assert.exists(found);
           return found;
         });
