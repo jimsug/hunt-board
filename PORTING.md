@@ -5,6 +5,10 @@ branch's `imports/lib` and `imports/server`), so that a later sync from there
 is a diff, not a rewrite. Anything not listed here is byte-identical to its
 source.
 
+Jolly Roger has since removed its in-app whiteboard (jimsug/jolly-roger#51),
+so there's nothing left to sync from: this is now the only copy, and these
+notes say where it came from.
+
 ## Tooling
 
 - `biome.jsonc` is the source's with the Meteor import group dropped, `:BUN:`
