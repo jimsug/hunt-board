@@ -312,6 +312,14 @@ const FollowTracker = ({
   return null;
 };
 
+// Someone the page around the board asked to follow, from a face in Jolly
+// Roger's chat. A fresh object each time, so asking again counts.
+export type FollowRequest = { user: string };
+
+// How long a follow request waits for the person to turn up on the board
+// (it can come before this board has loaded, or before their presence has).
+export const FOLLOW_REQUEST_WAIT_MS = 10 * 1000;
+
 // Who else is on the board, as a stack of faces at its top right (bottom
 // right on a phone), with this viewer first, once anyone else is there. A
 // face offers to jump to that person's pointer or to follow them: the board
@@ -324,6 +332,7 @@ const WhosHere = ({
   paused,
   compact,
   setFollowedUser,
+  followRequest,
   movesRef,
   onHeight,
 }: {
@@ -335,6 +344,7 @@ const WhosHere = ({
   paused: boolean;
   compact: boolean;
   setFollowedUser: (user: string | null) => void;
+  followRequest?: FollowRequest;
   movesRef: React.RefObject<ViewportMoves | undefined>;
   // Told how far below the board's top the top-right panels should start to
   // clear the stack, or 0 when they needn't move.
@@ -539,6 +549,30 @@ const WhosHere = ({
     },
     [boardId, paused, applyView, nameOf],
   );
+
+  // A follow the page asked for starts once that person is on the board,
+  // or is dropped if they don't turn up in time. Following yourself is
+  // nothing to do.
+  const [waitingFor, setWaitingFor] = useState<FollowRequest>();
+  useEffect(() => {
+    if (!followRequest || followRequest.user === selfId) return undefined;
+    setWaitingFor(followRequest);
+    const timer = window.setTimeout(
+      () =>
+        setWaitingFor((current) =>
+          current === followRequest ? undefined : current,
+        ),
+      FOLLOW_REQUEST_WAIT_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [followRequest, selfId]);
+  const waitingUser = waitingFor?.user;
+  const waitedForHere = !!waitingUser && others.includes(waitingUser);
+  useEffect(() => {
+    if (!waitingUser || !waitedForHere) return;
+    setWaitingFor(undefined);
+    startFollow(waitingUser);
+  }, [waitingUser, waitedForHere, startFollow]);
 
   // The face (or "+N") whose actions are open.
   const [picked, setPicked] = useState<Picked>();

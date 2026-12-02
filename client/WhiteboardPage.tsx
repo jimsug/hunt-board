@@ -2,6 +2,7 @@ import type { WhiteboardAccess, WhiteboardAccessReason } from "client/access";
 import type { BoardFocus } from "client/components/whiteboard/BoardFocusContext";
 import BoardFocusContext from "client/components/whiteboard/BoardFocusContext";
 import WhiteboardCanvas from "client/components/whiteboard/WhiteboardCanvas";
+import type { FollowRequest } from "client/components/whiteboard/WhosHere";
 import { useWhiteboardHideInk } from "client/hooks/persisted-state";
 import type { Session } from "client/session";
 import { connection, useTracker, Whiteboards, welcome } from "client/store";
@@ -146,20 +147,36 @@ const WhiteboardPage = ({ session }: { session: Session }) => {
     [setSearchParams],
   );
 
-  // Jolly Roger's page around the board (its chat's "show on board") asks
-  // the board to show a comment. Only its origin is listened to.
+  // Someone Jolly Roger's page around the board asked to follow (from a
+  // face in its chat), a fresh object each time so asking again counts.
+  const [followRequest, setFollowRequest] = useState<FollowRequest>();
+
+  // Jolly Roger's page around the board asks the board to show a comment
+  // (its chat's "show on board") or to follow someone. Only its origin is
+  // listened to.
   const jrUrl = current?.jrUrl;
   useEffect(() => {
     if (!jrUrl) return undefined;
     const origin = new URL(jrUrl).origin;
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== origin) return;
-      const data = event.data as { t?: unknown; comment?: unknown } | null;
+      const data = event.data as {
+        t?: unknown;
+        comment?: unknown;
+        user?: unknown;
+      } | null;
       if (data?.t === "focus" && typeof data.comment === "string") {
         boardFocus.focusComment(data.comment);
+      } else if (data?.t === "follow" && typeof data.user === "string") {
+        setFollowRequest({ user: data.user });
       }
     };
     window.addEventListener("message", onMessage);
+    // Tells the page it can send these now: one sent while the board was
+    // still loading would have gone unheard
+    if (window.parent !== window) {
+      window.parent.postMessage({ t: "ready" }, origin);
+    }
     return () => window.removeEventListener("message", onMessage);
   }, [jrUrl, boardFocus]);
 
@@ -231,6 +248,8 @@ const WhiteboardPage = ({ session }: { session: Session }) => {
             hideInk={hideInk}
             onHideInkChange={setHideInk}
             focusRef={focusRef}
+            followRequest={followRequest}
+            isPuzzleBoard={board.puzzle !== undefined}
             initialComment={initialComment}
             onInitialCommentShown={clearInitialComment}
             initialTarget={initialTarget}

@@ -8,10 +8,12 @@ import {
   MAX_INK_POINTS_PER_BOARD,
   MAX_NODES_PER_BOARD,
   MAX_VERSION_BYTES_PER_BOARD,
+  MAX_VERSION_BYTES_PER_PUZZLE_BOARD,
   VERSION_IDLE_MS,
   VERSION_INTERVAL_MS,
   VERSION_JOIN_MS,
   VERSION_KEEP_AFTER_HUNT,
+  versionCapOf,
 } from "lib/whiteboard/limits";
 import type {
   PrunableVersion,
@@ -310,6 +312,28 @@ describe("whiteboard versions", function () {
         oldest._id,
         reset._id,
       ]);
+    });
+
+    it("holds a puzzle's board to its own, smaller cap", function () {
+      assert.equal(versionCapOf({}), MAX_VERSION_BYTES_PER_BOARD);
+      assert.equal(
+        versionCapOf({ puzzle: "puzzle1" }),
+        MAX_VERSION_BYTES_PER_PUZZLE_BOARD,
+      );
+      const half = MAX_VERSION_BYTES_PER_PUZZLE_BOARD / 2 - 1;
+      const newest = version(ago(MINUTE), "edits", half);
+      const middle = version(ago(2 * MINUTE), "edits", half);
+      const oldest = version(ago(3 * MINUTE), "edits", half);
+      const versions = [oldest, middle, newest];
+      // Well under a hunt board's cap, so nothing goes there
+      assert.deepEqual(prune(versions), []);
+      assert.deepEqual(
+        versionsToPrune(versions, now, {
+          archived: false,
+          cap: versionCapOf({ puzzle: "puzzle1" }),
+        }),
+        [oldest._id],
+      );
     });
 
     it("never drops the newest", function () {

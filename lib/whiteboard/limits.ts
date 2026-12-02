@@ -65,6 +65,13 @@ export const MAX_KEPT_EXPORTS = 8;
 // The most a board's history can take up, compressed. The oldest versions go
 // first, but never the newest.
 export const MAX_VERSION_BYTES_PER_BOARD = 256 * 1024 * 1024;
+// The same for a puzzle's own board. A hunt can have dozens of them, and a
+// busy one's history comes to a few MiB, so this only stops a runaway.
+export const MAX_VERSION_BYTES_PER_PUZZLE_BOARD = 32 * 1024 * 1024;
+export const versionCapOf = (board: { puzzle?: string | null }) =>
+  board.puzzle
+    ? MAX_VERSION_BYTES_PER_PUZZLE_BOARD
+    : MAX_VERSION_BYTES_PER_BOARD;
 // Once a hunt is archived, or a board has gone this long without a new
 // version, its history thins to the newest VERSION_KEEP_AFTER_HUNT versions
 // plus every reset and restore.

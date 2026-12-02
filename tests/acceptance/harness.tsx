@@ -86,10 +86,14 @@ export const resetService = () =>
 // with mayEdit off, so renewing a session's token is what archiving does.
 let huntArchived = false;
 
-const mintToken = (person: Person, name = person.name) =>
+// Which board a token opens: the hunt's, or a puzzle's
+export type Scope = { puzzle?: string };
+
+const mintToken = (person: Person, name = person.name, scope: Scope = {}) =>
   post<{ token: string }>("/test/token", {
     user: person.user,
     name,
+    ...(scope.puzzle ? { scope: { hunt: huntId, puzzle: scope.puzzle } } : {}),
     operator: person.operator ?? false,
     assignedOperator: person.operator ?? false,
     mayEdit: !huntArchived,
@@ -129,6 +133,13 @@ export const fillInkOnBoard = (boardId: string, spare: number) =>
   fixture<{ nodeId: string }>({ op: "fillInk", boardId, spare }).then(
     (r) => r.nodeId,
   );
+
+// A puzzle's own board, made as Jolly Roger asks for one
+export const puzzleBoardOf = (puzzleId: string) =>
+  post<{ boardId: string }>("/test/fixture", {
+    op: "puzzleBoard",
+    puzzleId,
+  }).then((r) => r.boardId);
 
 export const clearVersionsOf = (boardId: string) =>
   fixture({ op: "clearVersions", boardId });
@@ -201,6 +212,7 @@ export class BoardConnection {
   private constructor(
     readonly person: Person,
     readonly isPage: boolean,
+    readonly scope: Scope,
     token: string,
   ) {
     this.name = person.name;
@@ -238,9 +250,9 @@ export class BoardConnection {
     return session;
   }
 
-  static async open(person: Person, isPage: boolean) {
-    const token = await mintToken(person);
-    const opened = new BoardConnection(person, isPage, token);
+  static async open(person: Person, isPage: boolean, scope: Scope = {}) {
+    const token = await mintToken(person, person.name, scope);
+    const opened = new BoardConnection(person, isPage, scope, token);
     await opened.connect();
     return opened;
   }
@@ -279,7 +291,7 @@ export class BoardConnection {
     this.stayOn();
     if (this.opening) return this.opening;
     if (this.session.status !== "closed") return;
-    const token = await mintToken(this.person, this.name);
+    const token = await mintToken(this.person, this.name, this.scope);
     this.session = this.openSession(token);
     await this.connect();
   }
@@ -335,13 +347,10 @@ export class BoardConnection {
   // hunt's archived state, and a changed name), renewed on the socket.
   async renew(name = this.name) {
     this.name = name;
-    const token = await mintToken(this.person, name);
+    const token = await mintToken(this.person, name, this.scope);
     const welcomed = this.nextWelcome();
     this.session.setToken(token);
     await welcomed;
-    console.log(
-      `[debug renew] ${this.person.user} -> ${name}: welcome says ${this.session.welcome?.name}, status ${this.session.status}`,
-    );
   }
 
   // A call as this person, in the shape the tests made them: the boardId
@@ -400,14 +409,14 @@ export const pageConnection = () => page;
 
 // Signs in as `person`, replacing whoever was signed in. The store starts
 // afresh, as a new login's subscriptions would.
-export async function login(person: Person) {
+export async function login(person: Person, scope: Scope = {}) {
   if (page) {
     page.close();
     page = undefined;
     clearBoard();
     welcome.set(undefined);
   }
-  page = await BoardConnection.open(person, true);
+  page = await BoardConnection.open(person, true, scope);
   return page;
 }
 
@@ -419,8 +428,8 @@ export function logout() {
 }
 
 // Another person's own connection, as a second browser would have
-export async function connectOther(person: Person) {
-  const other = await BoardConnection.open(person, false);
+export async function connectOther(person: Person, scope: Scope = {}) {
+  const other = await BoardConnection.open(person, false, scope);
   others.add(other);
   return other;
 }

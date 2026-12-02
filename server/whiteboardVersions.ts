@@ -22,9 +22,9 @@ import {
   BIG_READS_PER_MINUTE,
   MAX_BATCH,
   MAX_KEPT_EXPORTS,
-  MAX_VERSION_BYTES_PER_BOARD,
   VERSION_CHUNK_BYTES,
   VERSION_INTERVAL_MS,
+  versionCapOf,
 } from "lib/whiteboard/limits";
 import type {
   PrunableVersion,
@@ -303,7 +303,7 @@ export async function pruneWhiteboardVersions(now: Date) {
     try {
       await withLock(`whiteboard:${boardId}`, async () => {
         const board = await Whiteboards.findOneAsync(boardId, {
-          projection: { archived: 1 },
+          projection: { archived: 1, puzzle: 1 },
         });
         const versions = await WhiteboardVersions.find(
           { board: boardId },
@@ -311,6 +311,7 @@ export async function pruneWhiteboardVersions(now: Date) {
         ).fetchAsync();
         const dropped = versionsToPrune(versions, now, {
           archived: !!board?.archived,
+          cap: versionCapOf(board ?? {}),
         });
         await dropVersions(boardId, versions, dropped);
         const gone = new Set(dropped);
@@ -365,7 +366,7 @@ export async function pruneWhiteboardVersions(now: Date) {
   return sizes;
 }
 
-// Keeps a board's history under MAX_VERSION_BYTES_PER_BOARD. Runs under the
+// Keeps a board's history under its cap (versionCapOf). Runs under the
 // board's lock, and never fails the write it's part of: the retention daemon
 // tries again later.
 async function pruneOverCap(board: WhiteboardType, now: Date) {
@@ -375,11 +376,12 @@ async function pruneOverCap(board: WhiteboardType, now: Date) {
       { projection: PRUNE_PROJECTION },
     ).fetchAsync();
     const total = versions.reduce((sum, v) => sum + v.size, 0);
-    if (total <= MAX_VERSION_BYTES_PER_BOARD) return;
+    const cap = versionCapOf(board);
+    if (total <= cap) return;
     await dropVersions(
       board._id,
       versions,
-      versionsToPrune(versions, now, { archived: false }),
+      versionsToPrune(versions, now, { archived: false, cap }),
     );
   } catch (error) {
     Logger.warn("Couldn't prune whiteboard history", {
